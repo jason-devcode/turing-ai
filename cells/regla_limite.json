@@ -1,0 +1,10 @@
+{
+  "id": "regla_limite",
+  "type": "pure",
+  "allowed_next": ["check_config"],
+  "context": [
+    "La regla del sistema exige que MAX_RETRIES sea exactamente 3.",
+    "Combina esta regla con la conclusión entrante y emite una conclusión clara con el valor esperado.",
+    "Luego responde con op='next' y next_ref='check_config'."
+  ]
+}

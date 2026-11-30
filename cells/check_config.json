@@ -1,0 +1,17 @@
+{
+  "id": "check_config",
+  "type": "technical",
+  "allowed_next": ["emit"],
+  "anchors": [
+    {
+      "file_path": "config.py",
+      "symbol": "MAX_RETRIES",
+      "kind": "variable"
+    }
+  ],
+  "context": [
+    "Compara el valor numérico actual en el código contra el valor exigido en incoming_conclusion.",
+    "Si son distintos, concluye explícitamente que NO cumple, indica el valor actual y el valor esperado, y usa op='emit'.",
+    "Si son iguales, concluye que SÍ cumple con el valor esperado y usa op='emit'."
+  ]
+}
