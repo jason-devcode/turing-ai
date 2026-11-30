@@ -1,10 +1,12 @@
 {
   "id": "regla_limite",
   "type": "pure",
-  "allowed_next": ["check_config"],
+  "allowed_next": [
+    "check_config"
+  ],
   "context": [
     "La regla del sistema exige que MAX_RETRIES sea exactamente 3.",
-    "Combina esta regla con la conclusión entrante y emite una conclusión clara con el valor esperado.",
-    "Luego responde con op='next' y next_ref='check_config'."
+    "Si 'recent_evidence' está vacío ([]), formula la regla esperada y usa op='call' con next_ref='check_config'.",
+    "Si 'recent_evidence' NO está vacío, mantén en tu conclusión el valor real y el esperado (3), indica si cumple o no, y usa op='emit' con next_ref=''."
   ]
 }

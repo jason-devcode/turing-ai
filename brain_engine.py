@@ -324,6 +324,7 @@ class ConclusionCellEngine:
         current_id = entry_cell
         state = initial_state
         call_stack: list[str] = []
+        called_with_evidence_count: set[tuple[str, str, int]] = set()
 
         trace_log(f"\n=== BrainContext | inicio en '{entry_cell}' ({self.config.model}) ===", self.config.live_trace)
         trace_log(f"    conclusión inicial: {state.conclusion}", self.config.live_trace)
@@ -355,7 +356,7 @@ class ConclusionCellEngine:
                 trace_log(f"    código -> {snippet_preview.replace(chr(10), ' / ')}", self.config.live_trace)
                 self._record_evidence(state, "resolve_symbol", tool_output)
 
-            system_prompt = self._build_system_prompt(cell, call_stack)
+            system_prompt = self._build_system_prompt(cell, call_stack, state)
             user_prompt = self._build_user_prompt(cell, state, tool_output)
 
             trace_log(f"    llm -> pensando en '{current_id}'...", self.config.live_trace)
@@ -389,12 +390,25 @@ class ConclusionCellEngine:
             state.conclusion = new_conclusion
             trace_log(f"    conclusión: {state.conclusion}", self.config.live_trace)
 
+            # Si ya hay evidencia y el modelo deja next_ref vacío en 'next', cerramos con emit en vez de rebotar
+            if op == "next" and not next_ref and state.evidence:
+                trace_log("    guarda -> next_ref vacío con evidencia disponible; cerrando con emit.", self.config.live_trace)
+                op = "emit"
+
             if op in {"emit", "halt"}:
                 trace_log(f"    fin ({op})", self.config.live_trace)
                 self._print_state_snapshot("estado final", state, call_stack)
                 return state
 
             if op == "call":
+                call_key = (current_id, next_ref, len(state.evidence))
+                if state.evidence and call_key in called_with_evidence_count:
+                    trace_log(
+                        f"    guarda -> re-llamada redundante '{current_id}' -> '{next_ref}' con evidencia ya obtenida; cerrando con emit.",
+                        self.config.live_trace,
+                    )
+                    self._print_state_snapshot("estado final", state, call_stack)
+                    return state
                 if len(call_stack) >= self.config.max_call_depth:
                     state.conclusion = f"{state.conclusion} [Límite de profundidad de llamadas alcanzado]"
                     trace_log(f"    límite de stack ({self.config.max_call_depth}) alcanzado", self.config.live_trace)
@@ -403,6 +417,7 @@ class ConclusionCellEngine:
                     state.conclusion = f"Error: subcélula '{next_ref}' no existe."
                     trace_log(f"    {state.conclusion}", self.config.live_trace)
                     return state
+                called_with_evidence_count.add(call_key)
                 call_stack.append(current_id)
                 trace_log(f"    salto: call '{current_id}' -> '{next_ref}'", self.config.live_trace)
                 self._print_state_snapshot("estado", state, call_stack)
@@ -465,7 +480,7 @@ class ConclusionCellEngine:
 
         return {"error": f"herramienta_desconocida:{op}"}
 
-    def _build_system_prompt(self, cell: CellSpec, call_stack: list[str]) -> str:
+    def _build_system_prompt(self, cell: CellSpec, call_stack: list[str], state: ConclusionState) -> str:
         anchors_info = [
             {"file_path": a.file_path, "symbol": a.symbol, "kind": a.kind, "scope": a.scope}
             for a in cell.anchors
@@ -490,6 +505,7 @@ class ConclusionCellEngine:
             f"Transiciones permitidas (para next/call): {cell.allowed_next}\n"
             f"Anclas declaradas: {json.dumps(anchors_info, ensure_ascii=False)}\n"
             f"Stack de retorno actual: {call_stack}\n"
+            f"Evidencia ya obtenida en esta ejecución: {bool(state.evidence)}\n"
             f"{tools_doc}\n\n"
             f"CONTEXTO LOCAL DE LA CÉLULA:\n{cell.context_text}"
         )
@@ -513,23 +529,23 @@ if __name__ == "__main__":
     cells_dir.mkdir(exist_ok=True)
 
     regla_json = cells_dir / "regla_limite.json"
-    if not regla_json.exists():
-        regla_json.write_text(
-            json.dumps(
-                {
-                    "id": "regla_limite",
-                    "type": "pure",
-                    "allowed_next": ["check_config"],
-                    "context": [
-                        "La regla del sistema exige que MAX_RETRIES sea exactamente 3.",
-                        "Formula una conclusión clara con el valor esperado y pasa a check_config con op='next' y next_ref='check_config'.",
-                    ],
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+    regla_json.write_text(
+        json.dumps(
+            {
+                "id": "regla_limite",
+                "type": "pure",
+                "allowed_next": ["check_config"],
+                "context": [
+                    "La regla del sistema exige que MAX_RETRIES sea exactamente 3.",
+                    "Si 'recent_evidence' está vacío ([]), formula la regla esperada y usa op='call' con next_ref='check_config'.",
+                    "Si 'recent_evidence' NO está vacío, mantén en tu conclusión el valor real y el esperado (3), indica si cumple o no, y usa op='emit' con next_ref=''.",
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     check_json = cells_dir / "check_config.json"
     if not check_json.exists():
@@ -538,13 +554,14 @@ if __name__ == "__main__":
                 {
                     "id": "check_config",
                     "type": "technical",
-                    "allowed_next": ["emit"],
+                    "allowed_next": [],
                     "anchors": [
                         {"file_path": "config.py", "symbol": "MAX_RETRIES", "kind": "variable"}
                     ],
                     "context": [
-                        "Compara el valor real en tool_result / recent_evidence contra la conclusión entrante.",
-                        "Emite una conclusión técnica concreta indicando si cumple o cuál es el valor real, y luego usa op='emit'.",
+                        "Compara el valor numérico actual del símbolo en código contra el valor exigido en incoming_conclusion.",
+                        "Emite una conclusión técnica clara indicando si cumple o no (y los valores real vs esperado).",
+                        "Devuelve el control a la célula llamadora usando op='return' y next_ref=''.",
                     ],
                 },
                 ensure_ascii=False,

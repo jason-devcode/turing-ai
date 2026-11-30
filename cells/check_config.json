@@ -1,7 +1,7 @@
 {
   "id": "check_config",
   "type": "technical",
-  "allowed_next": ["emit"],
+  "allowed_next": [],
   "anchors": [
     {
       "file_path": "config.py",
@@ -10,8 +10,8 @@
     }
   ],
   "context": [
-    "Compara el valor numérico actual en el código contra el valor exigido en incoming_conclusion.",
-    "Si son distintos, concluye explícitamente que NO cumple, indica el valor actual y el valor esperado, y usa op='emit'.",
-    "Si son iguales, concluye que SÍ cumple con el valor esperado y usa op='emit'."
+    "Compara el valor numérico actual del símbolo en código contra el valor exigido en incoming_conclusion.",
+    "Emite una conclusión técnica clara indicando si cumple o no (y los valores real vs esperado).",
+    "Devuelve el control a la célula llamadora usando op='return' y next_ref=''."
   ]
 }
