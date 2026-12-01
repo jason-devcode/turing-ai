@@ -1,0 +1,15 @@
+{
+  "id": "regla_retries",
+  "description": "Regla: MAX_RETRIES debe ser exactamente 3.",
+  "sense": [
+    {
+      "tool": "read_constant",
+      "args": { "file_path": "{objetivo.fichero}", "symbol": "MAX_RETRIES" },
+      "as": "config.MAX_RETRIES"
+    }
+  ],
+  "checks": [
+    { "id": "ok", "expr": "config.MAX_RETRIES == 3" }
+  ],
+  "conclusion": "MAX_RETRIES = {config.MAX_RETRIES} (esperado == 3): {'cumple' if regla_retries.ok else 'NO cumple'}."
+}

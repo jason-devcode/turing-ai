@@ -1,0 +1,37 @@
+{
+  "id": "recepcion_ticket",
+  "description": "Raíz: interpreta el ticket (única célula con LLM) y decide la rama con reglas.",
+  "llm": {
+    "instructions": [
+      "Clasifica la intención principal del ticket de un cliente de una tienda online.",
+      "devolucion: quiere devolver el producto. incidencia_entrega: retraso, pérdida o error en la entrega.",
+      "consulta_producto: pregunta sobre características, stock o precio. otro: cualquier otra cosa.",
+      "urgente es true si el cliente expresa prisa o el producto llegó dañado."
+    ],
+    "inputs": ["ticket.texto"],
+    "output": {
+      "intencion": { "type": "string", "enum": ["devolucion", "incidencia_entrega", "consulta_producto", "otro"] },
+      "urgente": { "type": "boolean" }
+    }
+  },
+  "checks": [
+    {
+      "id": "prioridad_alta",
+      "score": [
+        { "when": "recepcion_ticket.urgente", "weight": 0.6 },
+        { "when": "ticket.dias_desde_compra <= 2", "weight": 0.3 },
+        { "when": "'rot' in ticket.texto or 'dañad' in ticket.texto", "weight": 0.2 }
+      ],
+      "threshold": 0.5
+    }
+  ],
+  "conclusion": "Ticket clasificado como '{recepcion_ticket.intencion}' (prioridad {'alta' if recepcion_ticket.prioridad_alta else 'normal'}, puntuación {recepcion_ticket.prioridad_alta.score}).",
+  "edges": {
+    "mode": "first",
+    "to": [
+      { "when": "recepcion_ticket.intencion == 'devolucion'", "next": "evaluar_devolucion" },
+      { "when": "recepcion_ticket.intencion == 'incidencia_entrega'", "next": "incidencia_entrega" },
+      { "next": "atencion_general" }
+    ]
+  }
+}

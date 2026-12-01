@@ -1,0 +1,5 @@
+{
+  "id": "incidencia_entrega",
+  "description": "Hoja: incidencia con la entrega.",
+  "conclusion": "Acción: abrir incidencia con el transportista{' con prioridad alta' if recepcion_ticket.prioridad_alta else ''}."
+}

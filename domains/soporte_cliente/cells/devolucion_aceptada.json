@@ -1,0 +1,5 @@
+{
+  "id": "devolucion_aceptada",
+  "description": "Hoja: devolución aprobada automáticamente.",
+  "conclusion": "Acción: aprobar la devolución y programar la recogida{' en 24 h' if recepcion_ticket.prioridad_alta else ''}."
+}

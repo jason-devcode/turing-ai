@@ -1,0 +1,10 @@
+{
+  "id": "router_reglas",
+  "description": "Raíz: dispara todas las reglas y resume el resultado cuando terminan.",
+  "conclusion": "Auditando {objetivo.fichero}.",
+  "edges": {
+    "mode": "all",
+    "to": ["regla_retries", "regla_timeout"]
+  },
+  "summary": "{'Todas las reglas se cumplen.' if all([regla_retries.ok, regla_timeout.ok]) else 'Reglas incumplidas: ' + str(2 - sum([regla_retries.ok, regla_timeout.ok])) + ' de 2.'}"
+}

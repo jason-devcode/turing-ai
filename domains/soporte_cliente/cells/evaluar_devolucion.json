@@ -1,0 +1,18 @@
+{
+  "id": "evaluar_devolucion",
+  "description": "Consulta la política de devolución de la categoría y comprueba el plazo.",
+  "sense": [
+    { "tool": "plazo_devolucion", "args": { "categoria": "{ticket.categoria}" }, "as": "politica.plazo_dias" }
+  ],
+  "checks": [
+    { "id": "en_plazo", "expr": "ticket.dias_desde_compra <= politica.plazo_dias" }
+  ],
+  "conclusion": "Devolución {'dentro' if evaluar_devolucion.en_plazo else 'fuera'} de plazo ({ticket.dias_desde_compra} de {politica.plazo_dias} días).",
+  "edges": {
+    "mode": "first",
+    "to": [
+      { "when": "evaluar_devolucion.en_plazo", "next": "devolucion_aceptada" },
+      { "next": "revision_manual" }
+    ]
+  }
+}

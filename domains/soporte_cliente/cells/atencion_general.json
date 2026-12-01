@@ -1,0 +1,5 @@
+{
+  "id": "atencion_general",
+  "description": "Hoja: cualquier otra intención.",
+  "conclusion": "Acción: responder desde atención general ({recepcion_ticket.intencion})."
+}

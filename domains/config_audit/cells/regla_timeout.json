@@ -1,0 +1,15 @@
+{
+  "id": "regla_timeout",
+  "description": "Regla: TIMEOUT_SEC debe ser menor o igual a 15.",
+  "sense": [
+    {
+      "tool": "read_constant",
+      "args": { "file_path": "{objetivo.fichero}", "symbol": "TIMEOUT_SEC" },
+      "as": "config.TIMEOUT_SEC"
+    }
+  ],
+  "checks": [
+    { "id": "ok", "expr": "config.TIMEOUT_SEC <= 15" }
+  ],
+  "conclusion": "TIMEOUT_SEC = {config.TIMEOUT_SEC} (esperado <= 15): {'cumple' if regla_timeout.ok else 'NO cumple'}."
+}

@@ -1,0 +1,10 @@
+{
+  "name": "soporte_cliente",
+  "description": "Clasifica un ticket de cliente (LLM con salida cerrada) y lo enruta con reglas deterministas.",
+  "entry": "recepcion_ticket",
+  "facts": {
+    "ticket.texto": "Hola, el sofá que recibí ayer tiene una pata rota y quiero devolverlo cuanto antes.",
+    "ticket.categoria": "sofas",
+    "ticket.dias_desde_compra": 1
+  }
+}

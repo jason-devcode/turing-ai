@@ -1,0 +1,9 @@
+{
+  "name": "config_audit",
+  "description": "Audita parámetros críticos de config.py contra reglas fijas. Red 100% determinista (sin LLM).",
+  "entry": "router_reglas",
+  "project_root": "fixtures",
+  "facts": {
+    "objetivo.fichero": "config.py"
+  }
+}
