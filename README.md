@@ -162,12 +162,13 @@ Al cargar un dominio se comprueba todo: claves desconocidas, ids duplicados, ari
 Red que guía a dos modelos pequeños, `qwen2.5:3b` para el lenguaje y `qwen2.5-coder:3b` para el código, para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
 
 ```text
-contexto ─► plan (loop hasta válido) ─► estructura con stubs ─► tests primero (foreach función)
+contexto ─► plan (loop hasta válido; revisión opcional) ─► estructura con stubs ─► tests primero (foreach función)
         ─► implementación por bloque (foreach función) ─► corrección (loop hasta tests en verde, con detección de atasco)
         ─► red de negocio del proyecto (foreach regla) ─► informe
 ```
 
 - El **plan** divide el sistema en módulos y funciones pequeñas, y para cada función indica **qué devuelve y en qué unidades** (el contrato que comparten tests e implementación, [ADR 0017](docs/adr/0017-contrato-de-retorno-en-el-plan.md)). Una herramienta lo valida y, si no es válido, devuelve los errores al LLM.
+- Una **revisión del plan** compara cada función con el contexto (parámetros que faltan, unidades, contradicciones) y devuelve los problemas al planificador. Aconseja, pero no bloquea: si tras 3 intentos sigue habiendo problemas, se construye con el último plan válido ([ADR 0025](docs/adr/0025-revision-del-plan.md)). Con un revisor de 3B la medición no mostró mejora (77,8 % frente a 80,1 % y más lenta), así que está **desactivada por defecto**; se activa con `--set estrategia.revision=si` ([ADR 0026](docs/adr/0026-revision-desactivada-por-defecto.md)).
 - La **estructura** se crea de forma determinista, con stubs de cada función que sirven de anclajes.
 - Los **tests se escriben antes** que la implementación: los escribe el modelo de código a partir de la firma, la descripción, el contrato `devuelve`, los ejemplos orientativos del plan y las reglas de negocio ([ADR 0023](docs/adr/0023-volver-a-tests-del-llm.md)). Se probó a generarlos sin LLM desde los ejemplos del plan (ADRs 0019–0022), pero con un modelo general de 3B los ejemplos no eran fiables.
 - Cada **implementación y corrección** sustituye un solo bloque. El LLM recibe solo ese bloque, sus tests, el error anterior y un **catálogo** de una línea por cada función del sistema (import, firma y qué devuelve). El motor añade los imports entre módulos y rechaza las funciones que redefinen otras del sistema ([ADR 0018](docs/adr/0018-catalogo-de-funciones-e-imports-automaticos.md)).
@@ -181,6 +182,14 @@ Uso:
 ```bash
 python -m braincontext domains/dev_python --project-root workspace/descuentos --set contexto.texto=@domains/dev_python/ejemplos/descuentos.md --trace
 ```
+
+Para comparar **estrategias** de forma justa, con el plan fijo y varias repeticiones con semillas distintas ([ADR 0024](docs/adr/0024-medicion-con-plan-fijo.md)):
+
+```bash
+python scripts/medir_estrategias.py --context domains/dev_python/ejemplos/descuentos.md --estrategias llm ejemplos --repeticiones 3
+```
+
+La estrategia de tests también se puede elegir en una ejecución normal con `--set estrategia.tests=ejemplos` (por defecto, `llm`).
 
 Para comparar modelos con el mismo contexto ([H008](docs/historias/H008-comparar-modelos.md)):
 

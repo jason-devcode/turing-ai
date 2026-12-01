@@ -1,0 +1,8 @@
+{
+  "id": "recuperar_plan",
+  "description": "ADR 0025: la revisión aconseja pero no bloquea; si el último intento dejó un plan inválido, se recupera el último plan válido.",
+  "writes": {
+    "plan": "plan_valido"
+  },
+  "conclusion": "Se recupera el último plan válido ({plan.paquete}, {len(plan.funciones)} funciones): la revisión no puede dejar la red sin proyecto."
+}

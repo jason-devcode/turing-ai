@@ -15,5 +15,8 @@
     "write": true,
     "exec": true
   },
-  "facts": {}
+  "facts": {
+    "estrategia.tests": "llm",
+    "estrategia.revision": "no"
+  }
 }

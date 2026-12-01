@@ -37,3 +37,6 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H015](H015-ejemplos-como-formulas.md) | Resultados de los ejemplos del plan como fórmulas calculadas por el motor | Hecha |
 | [H016](H016-exigir-formulas.md) | Exigir fórmulas en los resultados numéricos de los ejemplos | Hecha |
 | [H017](H017-volver-a-tests-del-llm.md) | Volver a los tests escritos por el LLM (estrategia de H012) | Hecha |
+| [H018](H018-nombres-normalizados-en-el-codigo.md) | Los nombres de funciones en el código siguen la normalización del plan | Hecha |
+| [H019](H019-medicion-con-plan-fijo.md) | Medir las estrategias con el plan fijo y varias repeticiones | Hecha |
+| [H020](H020-revisar-el-plan.md) | Revisar el plan contra el contexto antes de construir | Hecha |

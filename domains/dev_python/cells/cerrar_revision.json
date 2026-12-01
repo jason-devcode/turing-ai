@@ -1,0 +1,8 @@
+{
+  "id": "cerrar_revision",
+  "writes": {
+    "revision.ok": "len(revision.problemas) == 0",
+    "plan_valido": "plan"
+  },
+  "conclusion": "{'Revisión del plan: sin problemas.' if revision.ok else 'Revisión del plan: ' + str(len(revision.problemas)) + ' problema(s): ' + str(revision.problemas)}"
+}

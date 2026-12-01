@@ -1,0 +1,69 @@
+{
+  "id": "revisar_funcion",
+  "description": "El modelo general compara UNA función del plan con el contexto y lista sus problemas de diseño (puede no haber ninguno).",
+  "sense": [
+    {
+      "tool": "catalogo_plan",
+      "args": {
+        "funciones": "{plan.funciones}",
+        "excluir": "{fn.nombre}"
+      },
+      "as": "revisar_funcion.otras"
+    }
+  ],
+  "llm": {
+    "role": "lenguaje",
+    "instructions": [
+      "Revisa UNA función del diseño de un sistema comparándola con el contexto (los requisitos del usuario).",
+      "Comprueba solo esto: 1) falta_parametro: la función necesita un dato para hacer lo que dice su descripción y no lo recibe en su firma; 2) unidades: la base del cálculo o las unidades no coinciden con el contexto (por ejemplo, el contexto calcula algo por unidades y la función lo hace sobre un importe); 3) contradice_contexto: la descripción o el contrato contradicen una regla del contexto; 4) nombre_confuso: el nombre no refleja lo que hace.",
+      "datos.revisar_funcion.otras son las demás funciones del sistema: un dato que calcula otra función puede recibirse como parámetro.",
+      "Si la función es correcta, devuelve la lista de problemas vacía. No inventes problemas: cada uno debe citar el dato o la regla concretos del contexto."
+    ],
+    "inputs": [
+      "contexto.texto",
+      "fn.nombre",
+      "fn.firma",
+      "fn.descripcion",
+      "fn.devuelve",
+      "revisar_funcion.otras"
+    ],
+    "rules": [
+      "problemas vacío si la función es coherente con el contexto",
+      "cada problema tiene un tipo de la lista y un detalle concreto (qué falta o qué no coincide, citando el contexto)"
+    ],
+    "output": {
+      "problemas": {
+        "type": "array",
+        "maxItems": 3,
+        "items": {
+          "type": "object",
+          "properties": {
+            "tipo": {
+              "enum": [
+                "falta_parametro",
+                "unidades",
+                "contradice_contexto",
+                "nombre_confuso"
+              ]
+            },
+            "detalle": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "act": [
+    {
+      "tool": "registrar_revision",
+      "args": {
+        "acumulado": "{revision.problemas}",
+        "fn": "{fn.nombre}",
+        "problemas": "{revisar_funcion.problemas}"
+      },
+      "as": "revision.problemas"
+    }
+  ],
+  "conclusion": "Revisión de {fn.nombre}: {'sin problemas' if len(revisar_funcion.problemas or []) == 0 else str(len(revisar_funcion.problemas)) + ' problema(s)'}"
+}

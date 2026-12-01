@@ -1,10 +1,19 @@
 {
   "id": "fase_plan",
-  "description": "Pide el plan al LLM hasta que sea válido (máx. 3 intentos); los errores de validación vuelven al LLM.",
+  "description": "Pide el plan al LLM hasta que sea válido y, si estrategia.revision es 'si', revisado sin problemas (máx. 3 intentos). La revisión aconseja: si se agotan los intentos, se construye con el último plan válido.",
+  "writes": {
+    "plan_valido": "null"
+  },
   "loop": {
     "body": "planificar",
-    "until": "get('plan.ok', false)",
+    "until": "get('plan.ok', false) and get('revision.ok', true)",
     "max_iter": 3
   },
-  "conclusion": "{('Plan válido: paquete ' + plan.paquete + ', ' + str(len(plan.funciones)) + ' funciones en ' + str(len(plan.modulos)) + ' módulos, ' + str(len(plan.reglas)) + ' reglas de negocio' + ((' (normalizado: ' + str(plan.normalizaciones) + ')') if plan.normalizaciones else '') + '.') if get('plan.ok', false) else 'No se obtuvo un plan válido: ' + str(get('plan.errores'))}"
+  "conclusion": "{('Plan válido: paquete ' + plan.paquete + ', ' + str(len(plan.funciones)) + ' funciones en ' + str(len(plan.modulos)) + ' módulos, ' + str(len(plan.reglas)) + ' reglas de negocio' + ('' if get('revision.ok', true) else ' (con ' + str(len(revision.problemas)) + ' problemas de revisión sin resolver)') + '.') if get('plan.ok', false) else 'No se obtuvo un plan válido: ' + str(get('plan.errores'))}",
+  "edges": [
+    {
+      "when": "not get('plan.ok', false) and get('plan_valido') != null",
+      "next": "recuperar_plan"
+    }
+  ]
 }

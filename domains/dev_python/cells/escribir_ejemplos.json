@@ -1,0 +1,49 @@
+{
+  "id": "escribir_ejemplos",
+  "description": "El modelo general escribe de 1 a 3 ejemplos de UNA función con el resultado como fórmula; validar_ejemplos los calcula.",
+  "llm": {
+    "role": "lenguaje",
+    "instructions": [
+      "Escribe de 1 a 3 ejemplos de UNA función: un caso normal, un caso límite y, si la descripción lo indica, un error.",
+      "Formato exacto de cada ejemplo: nombre(argumentos) -> resultado, con argumentos literales de Python.",
+      "OBLIGATORIO: si el resultado es un número decimal, NO hagas la cuenta y NO escribas el resultado: escribe la fórmula usando los números de los argumentos de la llamada y los porcentajes o límites del contexto. Ejemplo de la forma, de otro dominio: area_rectangulo(3.0, 4.0) -> 3.0 * 4.0 o precio_con_rebaja(80.0) -> round(80.0 * (1 - 0.25), 2). No copies estos ejemplos: construye la fórmula de TU función según su descripción y su contrato. El sistema calculará el valor; un decimal escrito a mano se rechaza.",
+      "Si es un booleano o un texto, escribe el valor (validar_linea(0.0, 5) -> False). Para un error: nombre(argumentos) -> ValueError.",
+      "fn.devuelve es el contrato: el resultado debe ser exactamente eso, en esas unidades. Usa los números del contexto (porcentajes, límites, importes).",
+      "Si datos.ejemplos.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
+    ],
+    "inputs": [
+      "fn.nombre",
+      "fn.firma",
+      "fn.descripcion",
+      "fn.devuelve",
+      "plan.reglas",
+      "contexto.texto",
+      "ejemplos.resultado.error"
+    ],
+    "rules": [
+      "cada ejemplo empieza por una llamada a la función con argumentos literales y tiene ' -> '",
+      "los resultados decimales son SIEMPRE fórmulas que usan los números de la llamada (y del contexto), nunca el valor ya calculado ni nombres de variables",
+      "entre 1 y 3 ejemplos"
+    ],
+    "output": {
+      "ejemplos": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 3,
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "act": [
+    {
+      "tool": "validar_ejemplos",
+      "args": {
+        "fn": "{fn}",
+        "ejemplos": "{escribir_ejemplos.ejemplos}"
+      },
+      "as": "ejemplos.resultado"
+    }
+  ]
+}

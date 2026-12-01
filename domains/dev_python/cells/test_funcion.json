@@ -1,21 +1,21 @@
 {
   "id": "test_funcion",
-  "description": "Reintenta los tests de una función (escritos por el modelo de código) hasta que sean válidos y se inserten (máx. 3).",
+  "description": "Elige cómo se escriben los tests de una función según estrategia.tests (ADR 0024): 'llm' (por defecto) o 'ejemplos'.",
   "writes": {
-    "escribir_test.resultado": "null"
+    "escribir_test.resultado": "null",
+    "ejemplos.resultado": "null",
+    "tests_plan": "null"
   },
-  "loop": {
-    "body": "escribir_test",
-    "until": "get('escribir_test.resultado.ok', false)",
-    "max_iter": 3,
-    "progress": "get('escribir_test.resultado.error')",
-    "patience": 1
-  },
-  "conclusion": "Tests de {fn.nombre}: {('insertados ' + str(escribir_test.resultado.metodos)) if get('escribir_test.resultado.ok', false) else 'NO insertados: ' + str(get('escribir_test.resultado.error'))}",
-  "edges": [
-    {
-      "when": "get('escribir_test.resultado.ok', false)",
-      "next": "contar_test"
-    }
-  ]
+  "edges": {
+    "mode": "first",
+    "to": [
+      {
+        "when": "get('estrategia.tests', 'llm') == 'ejemplos'",
+        "next": "tests_por_ejemplos"
+      },
+      {
+        "next": "test_llm"
+      }
+    ]
+  }
 }

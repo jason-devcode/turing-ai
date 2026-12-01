@@ -44,7 +44,8 @@
         "archivo": "{fn.test_archivo}",
         "clase": "{fn.test_clase}",
         "funcion": "{fn.nombre}",
-        "codigo": "{escribir_test.codigo}"
+        "codigo": "{escribir_test.codigo}",
+        "funciones": "{plan.funciones}"
       },
       "as": "escribir_test.resultado"
     }

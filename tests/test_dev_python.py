@@ -38,14 +38,24 @@ class FakeDevLLM:
         self.ineffective_first_fix = ineffective_first_fix
         self.calls: list[str] = []
         self.repair_inputs: list[dict] = []
+        self.review_inputs: list[dict] = []
+        self.review_problem_first = False
+        self.plan_inputs: list[dict] = []
 
     def complete_json(self, system, user, schema):
         datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
         if "arquitecto" in system:
             self.calls.append("plan")
+            self.plan_inputs.append(datos)
             if self.plan_errors_first and not datos.get("plan.errores"):
                 return json.dumps({**PLAN, "paquete": "json"})  # choca con la biblioteca estándar
             return json.dumps(PLAN)
+        if "Revisa UNA función" in system:
+            self.calls.append("revision")
+            self.review_inputs.append(datos)
+            if self.review_problem_first and not datos.get("revision.problemas") and len(self.review_inputs) == 1:
+                return json.dumps({"problemas": [{"tipo": "falta_parametro", "detalle": "necesita el dato x del contexto"}, {"tipo": "unidades", "detalle": ""}]})
+            return json.dumps({"problemas": []})
         if "ejemplos de UNA función" in system:
             self.calls.append("ejemplos")
             nombre = datos["fn.nombre"]
@@ -110,13 +120,13 @@ class DevPythonFlowTest(unittest.TestCase):
         generated = Engine(load_domain(project / "brain")).run()
         self.assertEqual(generated.errors, [])
         self.assertIn("1 de 1 reglas se cumplen", generated.report())
-        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # tests del LLM (ADR 0023)
+        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # ADR 0023; revisión desactivada por defecto (ADR 0026)
         self.assertIn("Tests: 2/2 pasan", result.conclusions[-1].text)
 
     def test_plan_errors_are_fed_back(self):
         llm = FakeDevLLM(plan_errors_first=True)
         _, result = self.run_flow(llm)
-        self.assertEqual(llm.calls[:2], ["plan", "plan"])
+        self.assertEqual(llm.calls[:3], ["plan", "plan", "test"])
         self.assertEqual(result.facts["fase_plan.loop.iteraciones"], 2)
         self.assertTrue(result.facts["plan.ok"])
 
@@ -629,3 +639,135 @@ class FormulaUsesArgumentsTest(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual([c["esperado"] for c in res["casos"]], [30.0, 0.0])
         self.assertIn("no usa ningún número de la llamada", res["descartados"][0])
+
+
+class H018Test(unittest.TestCase):
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def test_accented_names_follow_the_plan(self):
+        codigo = "def test_x(self):\n    self.assertEqual(calcular_subtotal_línea(1.5, 50), 75.0)\n    línea = 3\n"
+        fixed, cambios = self.tools.normalizar_nombres(codigo, {"calcular_subtotal_linea"})
+        self.assertIn("calcular_subtotal_linea(1.5, 50)", fixed)
+        self.assertIn("línea = 3", fixed)  # no es un nombre del plan: no se toca
+        self.assertEqual(cambios, ["nombre 'calcular_subtotal_línea' → 'calcular_subtotal_linea'"])
+
+    def test_insertar_test_accepts_accented_function_calls(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h018_")))
+        write_file(ctx, "tests/test_p.py", "import unittest\n\n\nclass TestP(unittest.TestCase):\n    pass\n")
+        codigo = "def test_subtotal(self):\n    self.assertEqual(calcular_subtotal_línea(1.5, 50), 75.0)\n"
+        res = self.tools.insertar_test(ctx, "tests/test_p.py", "TestP", "calcular_subtotal_linea", codigo)
+        self.assertTrue(res["ok"], res)
+        self.assertIn("calcular_subtotal_linea(1.5, 50)", ctx.read_text("tests/test_p.py"))
+
+
+class H019Test(unittest.TestCase):
+    def _plan(self):
+        return _dev_tools().validar_plan(None, PLAN["paquete"], PLAN["modulos"], PLAN["reglas_negocio"], PLAN["descripcion"])
+
+    def _run(self, estrategia):
+        llm = FakeDevLLM()
+        project = Path(tempfile.mkdtemp(prefix="bc_h019_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        result = Engine(domain, llm=llm).run(
+            {"contexto.texto": "Un sistema de cálculos sencillos.", "plan": self._plan(), "estrategia.tests": estrategia}, entry="desde_plan"
+        )
+        return llm, project, result
+
+    def test_desde_plan_skips_planning_with_llm_strategy(self):
+        llm, project, result = self._run("llm")
+        self.assertNotIn("plan", llm.calls)
+        self.assertEqual(llm.calls.count("test"), 2)
+        self.assertTrue(result.facts["pruebas.ok"])
+        self.assertIn("def test_doble(self):", (project / "tests/test_aritmetica.py").read_text())
+
+    def test_desde_plan_with_examples_strategy(self):
+        llm, project, result = self._run("ejemplos")
+        self.assertEqual(llm.calls.count("ejemplos"), 2)
+        self.assertNotIn("test", llm.calls)
+        self.assertTrue(result.facts["pruebas.ok"])
+        self.assertIn("def test_doble_ejemplo_1(self):", (project / "tests/test_aritmetica.py").read_text())
+
+    def test_default_strategy_is_llm(self):
+        self.assertEqual(load_domain(REPO / "domains" / "dev_python").facts["estrategia.tests"], "llm")
+
+    def test_live_trace_can_be_filtered_by_kind(self):
+        import io
+        from contextlib import redirect_stdout
+
+        from braincontext import EngineConfig
+
+        domain = load_domain(REPO / "domains" / "config_audit")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            Engine(domain, config=EngineConfig(live_trace=True, trace_kinds=frozenset({"conclusion"}))).run()
+        lineas = buf.getvalue().strip().splitlines()
+        self.assertEqual(len(lineas), 3)
+        self.assertTrue(all("] conclusion " in l for l in lineas))
+
+
+
+class H020Test(unittest.TestCase):
+    def _run(self, llm, revision="si"):
+        project = Path(tempfile.mkdtemp(prefix="bc_h020_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        return Engine(domain, llm=llm).run({"contexto.texto": "Un sistema de cálculos sencillos con reglas.", "estrategia.revision": revision})
+
+    def test_review_problems_trigger_replanning_with_feedback(self):
+        llm = FakeDevLLM()
+        llm.review_problem_first = True
+        result = self._run(llm)
+        self.assertEqual(llm.calls[:4], ["plan", "revision", "revision", "plan"])
+        self.assertEqual(llm.plan_inputs[1]["revision.problemas"], ["doble: falta_parametro — necesita el dato x del contexto"])  # sin detalle: descartado
+        self.assertEqual(result.facts["fase_plan.loop.iteraciones"], 2)
+        self.assertTrue(result.facts["revision.ok"])
+        self.assertTrue(result.facts["pruebas.ok"])
+
+    def test_review_can_be_disabled(self):
+        llm = FakeDevLLM()
+        self._run(llm, revision="no")
+        self.assertNotIn("revision", llm.calls)
+
+    def test_review_never_blocks_construction(self):
+        class Quisquilloso(FakeDevLLM):
+            def complete_json(self, system, user, schema):
+                if "Revisa UNA función" in system:
+                    self.calls.append("revision")
+                    return json.dumps({"problemas": [{"tipo": "nombre_confuso", "detalle": "siempre encuentra algo"}]})
+                return super().complete_json(system, user, schema)
+
+        llm = Quisquilloso()
+        result = self._run(llm)
+        self.assertEqual(llm.calls.count("plan"), 3)
+        self.assertFalse(result.facts["revision.ok"])
+        self.assertTrue(result.facts["estructura.ok"])  # se construye con el último plan válido
+        self.assertTrue(result.facts["pruebas.ok"])
+
+
+class H020RecoveryTest(H020Test):
+    def test_last_valid_plan_is_recovered_if_replanning_breaks_it(self):
+        class Rompe(FakeDevLLM):
+            def complete_json(self, system, user, schema):
+                if "Revisa UNA función" in system:
+                    self.calls.append("revision")
+                    return json.dumps({"problemas": [{"tipo": "falta_parametro", "detalle": "falso positivo"}]})
+                if "arquitecto" in system and self.calls.count("plan") >= 1:
+                    self.calls.append("plan")
+                    return json.dumps({**PLAN, "paquete": "json"})  # replanificación inválida
+                return super().complete_json(system, user, schema)
+
+        llm = Rompe()
+        result = self._run(llm)
+        self.assertEqual(llm.calls.count("plan"), 3)
+        self.assertTrue(result.facts["plan.ok"])
+        self.assertEqual(result.facts["plan.paquete"], "calculos")  # el primer plan, el único válido
+        self.assertTrue(result.facts["pruebas.ok"])
+        self.assertIn("Se recupera el último plan válido", result.report())
+
+
+class ReviewDefaultTest(unittest.TestCase):
+    def test_review_is_disabled_by_default(self):
+        self.assertEqual(load_domain(REPO / "domains" / "dev_python").facts["estrategia.revision"], "no")

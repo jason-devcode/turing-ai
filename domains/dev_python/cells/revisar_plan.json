@@ -1,0 +1,12 @@
+{
+  "id": "revisar_plan",
+  "description": "ADR 0025: revisa cada función del plan contra el contexto y acumula los problemas.",
+  "foreach": {
+    "in": "plan.funciones",
+    "as": "fn",
+    "body": "revisar_funcion"
+  },
+  "edges": [
+    "cerrar_revision"
+  ]
+}

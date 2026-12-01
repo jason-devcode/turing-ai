@@ -456,9 +456,38 @@ def normalizar_decimales(text: str) -> tuple[str, int]:
     return b"".join(lines).decode("utf-8"), len(calls)
 
 
-def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any) -> dict[str, Any]:
+_IDENTIFICADOR = re.compile(r"\b[^\W\d]\w*\b")
+
+
+def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
+    """H018 (ADR 0014): un identificador cuya forma normalizada es un nombre del plan se reescribe con ese nombre.
+
+    calcular_subtotal_línea(1.5, 50) -> calcular_subtotal_linea(1.5, 50)
+    """
+    validos = {n for n in (nombres or []) if isinstance(n, str)}
+    if not isinstance(codigo, str) or not validos:
+        return codigo, []
+    cambios: dict[str, str] = {}
+
+    def sustituir(m: re.Match[str]) -> str:
+        token = m.group(0)
+        if token in validos:
+            return token
+        fijo = normalize_ident(token)
+        if fijo in validos:
+            cambios[token] = fijo
+            return fijo
+        return token
+
+    nuevo = _IDENTIFICADOR.sub(sustituir, codigo)
+    return nuevo, [f"nombre '{a}' → '{b}'" for a, b in cambios.items()]
+
+
+def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None) -> dict[str, Any]:
     """Valida uno o varios métodos test_* que usan la función y los inserta en la clase de test."""
     codigo, normalizaciones = quitar_datos(codigo)
+    codigo, cambios_nombres = normalizar_nombres(codigo, {funcion, *_plan_por_nombre(funciones)})
+    normalizaciones += cambios_nombres
     if isinstance(codigo, str) and isinstance(funcion, str):
         # ADR 0014: los modelos pequeños copian la ruta del prompt (datos.fn.calcular(...)); se reescribe a calcular(...).
         fixed = re.sub(rf"\b(?!self\.)(?:[A-Za-z_]\w*\.)+({re.escape(funcion)})\s*\(", r"\1(", codigo)
@@ -737,6 +766,8 @@ def implementar_funcion(
         return {"ok": False, "error": stub.get("error")}
     stub_node = ast.parse(textwrap.dedent(stub["content"])).body[0]
     codigo, normalizaciones = quitar_datos(codigo)
+    codigo, cambios_nombres = normalizar_nombres(codigo, {funcion, *_plan_por_nombre(funciones)})
+    normalizaciones += cambios_nombres
     err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo)  # type: ignore[arg-type]
     if err:
         return {"ok": False, "error": err}
@@ -847,6 +878,9 @@ def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, 
     if not isinstance(info, dict) or not info.get("ok"):
         return {"ok": False, "error": "no hay contexto del fallo"}
     codigo, normalizaciones = quitar_datos(codigo)
+    nombres = set(_plan_por_nombre(funciones)) | {(info.get("impl_bloque") or "").split(".")[-1]} - {""}
+    codigo, cambios_nombres = normalizar_nombres(codigo, nombres)
+    normalizaciones += cambios_nombres
     if objetivo == "implementacion":
         if not info.get("impl_bloque"):
             return {"ok": False, "error": "no se localizó la implementación; corrige el test"}
@@ -1012,6 +1046,26 @@ def cerrar_red(ctx: ToolContext, paquete: str, descripcion: str = "") -> dict[st
     return {"ok": not result.errors, "error": "; ".join(result.errors) or None, "reglas": reglas, "informe": result.report(), "ruta": str(ctx.safe_path("brain"))}
 
 
+TIPOS_REVISION = ("falta_parametro", "unidades", "contradice_contexto", "nombre_confuso")
+
+
+def catalogo_plan(ctx: ToolContext, funciones: Any, excluir: str | None = None) -> list[str]:
+    """Catálogo de las funciones del plan (import, firma y contrato), salvo la indicada."""
+    return catalogo(funciones, excluir=excluir)
+
+
+def registrar_revision(ctx: ToolContext, acumulado: Any, fn: Any, problemas: Any) -> list[str]:
+    """ADR 0025: acumula los problemas de revisión de una función; descarta los que no tienen tipo válido o detalle."""
+    lista = [x for x in acumulado if isinstance(x, str)] if isinstance(acumulado, list) else []
+    for p in problemas if isinstance(problemas, list) else []:
+        if not isinstance(p, dict) or p.get("tipo") not in TIPOS_REVISION:
+            continue
+        detalle = str(p.get("detalle") or "").strip()
+        if detalle:
+            lista.append(f"{fn}: {p['tipo']} — {detalle[:200]}")
+    return lista
+
+
 def register(registry: ToolRegistry) -> None:
     registry.register("validar_plan", validar_plan)
     registry.register("contexto_funcion", contexto_funcion)
@@ -1021,6 +1075,8 @@ def register(registry: ToolRegistry) -> None:
     registry.register("insertar_test", insertar_test, effect="write")
     registry.register("tests_desde_ejemplos", tests_desde_ejemplos, effect="write")
     registry.register("validar_ejemplos", validar_ejemplos)
+    registry.register("catalogo_plan", catalogo_plan)
+    registry.register("registrar_revision", registrar_revision)
     registry.register("implementar_funcion", implementar_funcion, effect="write")
     registry.register("aplicar_correccion", aplicar_correccion, effect="write")
     registry.register("construir_celula_regla", construir_celula_regla, effect="write")

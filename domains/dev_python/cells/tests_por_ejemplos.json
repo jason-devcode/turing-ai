@@ -1,0 +1,14 @@
+{
+  "id": "tests_por_ejemplos",
+  "description": "Estrategia 'ejemplos' (ADRs 0020-0022): el modelo general escribe ejemplos con fórmula; se reintenta solo esta función (máx. 3).",
+  "loop": {
+    "body": "escribir_ejemplos",
+    "until": "get('ejemplos.resultado.ok', false)",
+    "max_iter": 3,
+    "progress": "get('ejemplos.resultado.error')",
+    "patience": 1
+  },
+  "edges": [
+    "generar_tests"
+  ]
+}

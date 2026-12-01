@@ -25,6 +25,7 @@ class EngineConfig:
     max_depth: int = 32
     live_trace: bool = False
     trace_value_chars: int = 160
+    trace_kinds: frozenset[str] | None = None  # si se indica, la traza en vivo solo muestra estos tipos de evento
 
 
 @dataclass
@@ -107,7 +108,7 @@ class Engine:
 
     def _event(self, cell: str, kind: str, depth: int, **data: Any) -> None:
         self._trace.append({"cell": cell, "kind": kind, **data})
-        if self.config.live_trace:
+        if self.config.live_trace and (self.config.trace_kinds is None or kind in self.config.trace_kinds):
             limit = self.config.trace_value_chars
             parts = []
             for k, v in data.items():

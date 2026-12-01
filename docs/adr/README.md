@@ -35,3 +35,6 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0021](0021-ejemplos-por-funcion.md) | Ejemplos en una célula propia por función | Sustituido por 0023 |
 | [0022](0022-exigir-formulas.md) | Las fórmulas en resultados decimales son obligatorias | Sustituido por 0023 |
 | [0023](0023-volver-a-tests-del-llm.md) | Volver a los tests escritos por el LLM como estrategia por defecto | Aceptado |
+| [0024](0024-medicion-con-plan-fijo.md) | Medición de estrategias con plan fijo, estrategia por fact y semillas por repetición | Aceptado |
+| [0025](0025-revision-del-plan.md) | Revisión semántica del plan, función a función, que aconseja pero no bloquea | Aceptado |
+| [0026](0026-revision-desactivada-por-defecto.md) | Revisión del plan desactivada por defecto | Aceptado |

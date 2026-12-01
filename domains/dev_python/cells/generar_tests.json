@@ -1,0 +1,28 @@
+{
+  "id": "generar_tests",
+  "description": "Con ejemplos válidos, genera los tests sin LLM; si no, los escribe el modelo de código (test_llm).",
+  "act": [
+    {
+      "tool": "tests_desde_ejemplos",
+      "args": {
+        "fn": "{fn}",
+        "casos": "{get('ejemplos.resultado.casos')}"
+      },
+      "as": "tests_plan",
+      "when": "get('ejemplos.resultado.ok', false)"
+    }
+  ],
+  "conclusion": "{('Tests de ' + fn.nombre + ' desde sus ejemplos: ' + str(tests_plan.metodos) + ((' (fórmulas: ' + str(tests_plan.formulas) + ')') if tests_plan.formulas else '')) if get('tests_plan.ok', false) else 'Tests de ' + fn.nombre + ': sin ejemplos válidos (' + str(get('ejemplos.resultado.error')) + '), se piden al modelo de código'}",
+  "edges": {
+    "mode": "first",
+    "to": [
+      {
+        "when": "get('tests_plan.ok', false)",
+        "next": "contar_test"
+      },
+      {
+        "next": "test_llm"
+      }
+    ]
+  }
+}

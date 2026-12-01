@@ -1,0 +1,18 @@
+{
+  "id": "test_llm",
+  "description": "Estrategia 'llm' (ADR 0023): el modelo de código escribe los tests de la función; reintenta hasta que se inserten (máx. 3).",
+  "loop": {
+    "body": "escribir_test",
+    "until": "get('escribir_test.resultado.ok', false)",
+    "max_iter": 3,
+    "progress": "get('escribir_test.resultado.error')",
+    "patience": 1
+  },
+  "conclusion": "Tests de {fn.nombre}: {('insertados ' + str(escribir_test.resultado.metodos)) if get('escribir_test.resultado.ok', false) else 'NO insertados: ' + str(get('escribir_test.resultado.error'))}",
+  "edges": [
+    {
+      "when": "get('escribir_test.resultado.ok', false)",
+      "next": "contar_test"
+    }
+  ]
+}
