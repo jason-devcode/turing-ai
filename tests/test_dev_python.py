@@ -46,6 +46,10 @@ class FakeDevLLM:
             if self.plan_errors_first and not datos.get("plan.errores"):
                 return json.dumps({**PLAN, "paquete": "json"})  # choca con la biblioteca estándar
             return json.dumps(PLAN)
+        if "ejemplos de UNA función" in system:
+            self.calls.append("ejemplos")
+            nombre = datos["fn.nombre"]
+            return json.dumps({"ejemplos": {"doble": ["doble(2) -> 2 * 2"], "sumar": ["sumar(1, 2) -> 1 + 2"]}[nombre]})
         if "tests unittest de UNA función" in system:
             self.calls.append("test")
             nombre = datos["fn.nombre"]
@@ -106,7 +110,7 @@ class DevPythonFlowTest(unittest.TestCase):
         generated = Engine(load_domain(project / "brain")).run()
         self.assertEqual(generated.errors, [])
         self.assertIn("1 de 1 reglas se cumplen", generated.report())
-        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])
+        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # tests del LLM (ADR 0023)
         self.assertIn("Tests: 2/2 pasan", result.conclusions[-1].text)
 
     def test_plan_errors_are_fed_back(self):
@@ -219,7 +223,7 @@ class RolesAndNormalizationTest(unittest.TestCase):
             None,
             paquete="Tienda Online",
             modulos=[{"nombre": "Cálculos", "funciones": [
-                {"nombre": "aplicarIVA", "firma": "aplicarIVA(precio: float) -> float", "descripcion": "", "devuelve": "precio con IVA en euros", "ejemplos": []},
+                {"nombre": "aplicarIVA", "firma": "aplicarIVA(precio: float) -> float", "descripcion": "", "devuelve": "precio con IVA en euros", "ejemplos": ["aplicarIVA(100.0) -> 121.0"]},
             ]}],
             reglas=[{"id": "línea_máxima", "descripcion": "x"}],
         )
@@ -391,7 +395,7 @@ class H012Test(unittest.TestCase):
     def test_return_contract_is_required_with_units(self):
         def plan(devuelve, firma="descuento(total: float) -> float"):
             return self.tools.validar_plan(None, paquete="tienda", modulos=[{"nombre": "precios", "funciones": [
-                {"nombre": "descuento", "firma": firma, "descripcion": "x", "devuelve": devuelve, "ejemplos": []}]}])
+                {"nombre": "descuento", "firma": firma, "descripcion": "x", "devuelve": devuelve, "ejemplos": ["descuento(10.0) -> 1.0"]}]}])
 
         self.assertIn("falta 'devuelve'", plan("")["errores"][0])
         self.assertIn("no indica la unidad", plan("el descuento calculado")["errores"][0])
@@ -399,3 +403,229 @@ class H012Test(unittest.TestCase):
         self.assertTrue(ok["ok"], ok["errores"])
         self.assertEqual(ok["funciones"][0]["devuelve"], "importe del descuento en euros")
         self.assertTrue(plan("True si el pedido es válido", firma="descuento(total: float) -> bool")["ok"])  # no numérico: sin unidad
+
+
+class H013Test(unittest.TestCase):
+    def setUp(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        self.tools = _dev_tools()
+        self.ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h013_")))
+        write_file(self.ctx, "pkg/__init__.py", "")
+        write_file(self.ctx, "pkg/precios.py", "def iva(x: float) -> float:\n    return x * 0.21\n")
+        write_file(self.ctx, "pkg/pedido.py", '"""Pedido."""\n\n\ndef total(x: float) -> float:\n    raise NotImplementedError\n\n\ndef envio() -> float:\n    return 5.0\n')
+        self.funciones = [
+            {"nombre": "iva", "archivo": "pkg/precios.py", "firma": "iva(x: float) -> float", "devuelve": "importe del IVA en euros"},
+            {"nombre": "total", "archivo": "pkg/pedido.py", "firma": "total(x: float) -> float", "devuelve": "total en euros"},
+            {"nombre": "envio", "archivo": "pkg/pedido.py", "firma": "envio() -> float", "devuelve": "coste de envío en euros"},
+        ]
+
+    def test_catalog_lists_other_functions_with_imports(self):
+        lines = self.tools.catalogo(self.funciones, excluir="total")
+        self.assertEqual(lines, [
+            "from pkg.precios import iva  # iva(x: float) -> float — importe del IVA en euros",
+            "from pkg.pedido import envio  # envio() -> float — coste de envío en euros",
+        ])
+
+    def test_imports_from_other_modules_are_added(self):
+        codigo = "def total(x: float) -> float:\n    return x + iva(x) + envio()\n"
+        res = self.tools.implementar_funcion(self.ctx, "pkg/pedido.py", "total", codigo, funciones=self.funciones)
+        self.assertTrue(res["ok"], res)
+        text = self.ctx.read_text("pkg/pedido.py")
+        self.assertIn("from pkg.precios import iva\n", text)
+        self.assertNotIn("import envio", text)  # mismo módulo: sin import
+        import importlib, sys
+        sys.path.insert(0, str(self.ctx.project_root))
+        try:
+            mod = importlib.import_module("pkg.pedido")
+            self.assertAlmostEqual(mod.total(100.0), 126.0)
+        finally:
+            sys.path.remove(str(self.ctx.project_root))
+            for name in [m for m in sys.modules if m == "pkg" or m.startswith("pkg.")]:
+                del sys.modules[name]
+
+    def test_redefining_a_system_function_is_rejected(self):
+        codigo = "def total(x: float) -> float:\n    def iva(y):\n        return y * 0.2\n    return x + iva(x)\n"
+        res = self.tools.implementar_funcion(self.ctx, "pkg/pedido.py", "total", codigo, funciones=self.funciones)
+        self.assertFalse(res["ok"])
+        self.assertIn("no redefinas iva dentro de total: ya existe en pkg.precios", res["error"])
+
+
+class H013RobustnessTest(H013Test):
+    def test_import_lines_are_cleaned(self):
+        lineas = [
+            "from pkg.pedido import envio  # envio() -> float — coste",  # propio módulo: circular
+            "from pkg.precios import iva  # iva(x) — importe",            # comentario fuera
+            "from pkg.precios import iva",                                # duplicado
+            "import math",
+            "no es un import",
+        ]
+        self.assertEqual(self.tools._limpiar_imports(self.ctx, "pkg/pedido.py", lineas), ["from pkg.precios import iva", "import math"])
+
+    def test_correction_pointing_to_non_function_block_does_not_crash(self):
+        info = {"ok": True, "impl_archivo": "pkg/pedido.py", "impl_bloque": "__doc__", "impl_codigo": '"""Pedido."""\n', "impl_hash": "x"}
+        res = self.tools.aplicar_correccion(self.ctx, info, "implementacion", "def total(x):\n    return x\n", [], self.funciones)
+        self.assertFalse(res["ok"])
+        self.assertIn("no es una función", res["error"])
+
+    def test_signature_name_follows_function_name(self):
+        plan = self.tools.validar_plan(None, paquete="tienda", modulos=[{"nombre": "precios", "funciones": [
+            {"nombre": "calcular_subtotal", "firma": "subtotal(lineas: list) -> float", "descripcion": "x", "devuelve": "importe en euros", "ejemplos": ["calcular_subtotal([1.0, 2.0]) -> 3.0"]}]}])
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual(plan["funciones"][0]["firma"], "calcular_subtotal(lineas: list) -> float")
+
+    def test_unexpected_tool_exceptions_become_tool_errors(self):
+        from braincontext.tools import ToolError, ToolRegistry
+
+        registry = ToolRegistry()
+        registry.register("roto", lambda ctx: 1 / 0)
+        with self.assertRaises(ToolError) as ctx:
+            registry.call("roto", self.ctx, {})
+        self.assertIn("ZeroDivisionError", str(ctx.exception))
+
+
+class PlanDuplicatesTest(unittest.TestCase):
+    def test_identical_duplicates_are_kept_once_in_most_related_module(self):
+        tools = _dev_tools()
+        fn = {"nombre": "calcular_descuento_volumen", "firma": "calcular_descuento_volumen(subtotal: float) -> float", "descripcion": "x", "devuelve": "descuento en euros", "ejemplos": ["calcular_descuento_volumen(100.0) -> 5.0"]}
+        plan = tools.validar_plan(None, paquete="tienda", modulos=[
+            {"nombre": "precio_linea", "funciones": [dict(fn), {"nombre": "subtotal", "firma": "subtotal(p: float) -> float", "descripcion": "x", "devuelve": "importe en euros", "ejemplos": ["subtotal(1.0) -> 1.0"]}]},
+            {"nombre": "descuentos", "funciones": [dict(fn, firma="descuento_volumen(subtotal: float) -> float")]},
+        ])
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual([(f["modulo"], f["nombre"]) for f in plan["funciones"]], [("precio_linea", "subtotal"), ("descuentos", "calcular_descuento_volumen")])
+        self.assertTrue(any("repetida en 2 módulos" in n for n in plan["normalizaciones"]))
+
+    def test_duplicates_with_different_signatures_are_still_an_error(self):
+        tools = _dev_tools()
+        plan = tools.validar_plan(None, paquete="tienda", modulos=[
+            {"nombre": "a", "funciones": [{"nombre": "f", "firma": "f(x: int) -> int", "descripcion": "", "devuelve": "número de unidades", "ejemplos": ["f(1) -> 1"]}]},
+            {"nombre": "b", "funciones": [{"nombre": "f", "firma": "f(x: int, y: int) -> int", "descripcion": "", "devuelve": "número de unidades", "ejemplos": ["f(1, 2) -> 3"]}]},
+        ])
+        self.assertFalse(plan["ok"])
+        self.assertIn("función duplicada", plan["errores"][0])
+
+
+class H014Test(unittest.TestCase):
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def test_examples_are_parsed_and_invalid_ones_reported(self):
+        fn = {"nombre": "iva", "firma": "iva(base: float, tipo: float = 0.21) -> float"}
+        res = self.tools.validar_ejemplos(None, fn, ["iva(100.0) -> 100.0 * 0.21", "iva(100, tipo=0.1) => 100 * 0.1", "iva(-1.0) → ValueError", "iva(x) -> 3"])
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["casos"], [
+            {"llamada": "iva(100.0)", "esperado": 21.0, "formula": "100.0 * 0.21"},
+            {"llamada": "iva(100, tipo=0.1)", "esperado": 10.0, "formula": "100 * 0.1"},
+            {"llamada": "iva(-1.0)", "excepcion": "ValueError"},
+        ])
+        self.assertIn("valores literales", res["descartados"][0])
+        bad = self.tools.validar_ejemplos(None, fn, ["iva(", "otra(1) -> 2"])
+        self.assertFalse(bad["ok"])
+        self.assertIn("ningún ejemplo válido", bad["error"])
+
+    def test_tests_are_generated_without_llm_and_run(self):
+        from braincontext.codetools import run_tests, write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h014_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/precios.py", "def iva(base: float) -> float:\n    if base < 0:\n        raise ValueError('negativo')\n    return round(base * 0.21, 2)\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_precios.py", "import unittest\n\nfrom pkg.precios import iva\n\n\nclass TestPrecios(unittest.TestCase):\n    pass\n")
+        fn = {"nombre": "iva", "test_archivo": "tests/test_precios.py", "test_clase": "TestPrecios",
+              "casos": [{"llamada": "iva(100.0)", "esperado": 21.0}, {"llamada": "iva(10)", "esperado": 2.1}, {"llamada": "iva(-1)", "excepcion": "ValueError"}]}
+        res = self.tools.tests_desde_ejemplos(ctx, fn)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["metodos"], ["test_iva_ejemplo_1", "test_iva_ejemplo_2", "test_iva_ejemplo_3"])
+        pruebas = run_tests(ctx)
+        self.assertEqual((pruebas["ok"], pruebas["total"]), (True, 3))
+        self.assertFalse(self.tools.tests_desde_ejemplos(ctx, {"nombre": "x", "casos": []})["ok"])
+
+    def test_plan_tests_cannot_be_modified_by_corrections(self):
+        info = {"ok": True, "test_archivo": "tests/t.py", "test_bloque": "TestP.test_iva_ejemplo_2", "test_hash": "x"}
+        res = self.tools.aplicar_correccion(None, info, "test", "def test_iva_ejemplo_2(self):\n    self.assertTrue(True)\n")
+        self.assertFalse(res["ok"])
+        self.assertIn("sale de los ejemplos del plan", res["error"])
+
+    def test_plan_examples_are_kept_as_guidance(self):
+        # ADR 0023: los ejemplos del plan vuelven a ser orientativos (texto sin validar) para escribir_test.
+        plan = self.tools.validar_plan(None, paquete="tienda", modulos=[{"nombre": "precios", "funciones": [{
+            "nombre": "iva", "firma": "iva(base: float) -> float", "descripcion": "x", "devuelve": "importe del IVA en euros",
+            "ejemplos": ["iva(100.0) -> 21.0", "texto libre sin formato"]}]}])
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual(plan["funciones"][0]["ejemplos"], ["iva(100.0) -> 21.0", "texto libre sin formato"])
+        self.assertEqual(plan["funciones"][0]["casos"], [])
+
+class H015Test(unittest.TestCase):
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def test_formula_results_are_computed_by_the_engine(self):
+        fn = {"nombre": "iva", "firma": "iva(subtotal: float, descuento: float) -> float"}
+        res = self.tools.validar_ejemplos(None, fn, [
+            "iva(100.0, 5.0) -> (100.0 - 5.0) * 0.21", "iva(100.0, 10.0) -> round((100.0 - 10.0) * 0.21, 2)", "iva(1.0, 0.0) -> subtotal * 0.21",
+        ])
+        self.assertTrue(res["ok"])
+        self.assertEqual([c["esperado"] for c in res["casos"]], [19.95, 18.9])
+        self.assertEqual(res["casos"][0]["formula"], "(100.0 - 5.0) * 0.21")
+        self.assertIn("solo puede usar números ('subtotal'", res["descartados"][0])
+
+    def test_plan_no_longer_carries_examples_and_normalizes_duplicates(self):
+        plan = self.tools.validar_plan(None, paquete="tienda", modulos=[
+            {"nombre": "descuentos", "funciones": [{"nombre": "volumen", "firma": "volumen(u: int) -> float", "descripcion": "", "devuelve": "porcentaje entre 0 y 100"}]},
+            {"nombre": "descuentos", "funciones": [{"nombre": "cupon", "firma": "cupon(c: str) -> float", "descripcion": "", "devuelve": "porcentaje entre 0 y 100"}]},
+        ], reglas=[{"id": "volumen", "descripcion": "a"}, {"id": "maximo", "descripcion": "b"}, {"id": "maximo", "descripcion": "c"}])
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual([(f["modulo"], f["nombre"], f["casos"]) for f in plan["funciones"]], [("descuentos", "volumen", []), ("descuentos", "cupon", [])])
+        self.assertEqual([r["id"] for r in plan["reglas"]], ["regla_volumen", "maximo"])
+        self.assertEqual(len(plan["normalizaciones"]), 3)
+
+    def test_generated_test_shows_formula_and_uses_two_decimals(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h015_")))
+        write_file(ctx, "tests/test_p.py", "import unittest\n\n\nclass TestP(unittest.TestCase):\n    pass\n")
+        fn = {"nombre": "iva", "test_archivo": "tests/test_p.py", "test_clase": "TestP",
+              "casos": [{"llamada": "iva(100.0, 5.0)", "esperado": 19.95, "formula": "(100.0 - 5.0) * 0.21"}]}
+        self.assertTrue(self.tools.tests_desde_ejemplos(ctx, fn)["ok"])
+        text = ctx.read_text("tests/test_p.py")
+        self.assertIn("# 19.95 = (100.0 - 5.0) * 0.21\n        self.assertAlmostEqual(iva(100.0, 5.0), 19.95, places=2)", text)
+
+
+class H016Test(unittest.TestCase):
+    def test_decimal_results_must_be_formulas(self):
+        tools = _dev_tools()
+        fn = {"nombre": "iva", "firma": "iva(base: float, descuento: float = 0.0) -> float"}
+        res = tools.validar_ejemplos(None, fn, [
+            "iva(10.5) -> 2.15",                  # decimal a mano: rechazado
+            "iva(10.5) -> 10.5 * 0.21",           # fórmula: aceptado
+            "iva(0.0) -> 0.0",                    # cero: aceptado
+            "iva(7.0, 7.0) -> 7.0",               # igual a un argumento: aceptado
+            "iva(-1.0) -> ValueError",            # excepción: aceptado
+        ])
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["casos"]), 4)
+        self.assertIn("número escrito a mano", res["descartados"][0])
+        self.assertFalse(tools.validar_ejemplos(None, fn, ["iva(10.5) -> 2.15"])["ok"])
+
+    def test_integer_and_boolean_functions_accept_literals(self):
+        tools = _dev_tools()
+        self.assertTrue(tools.validar_ejemplos(None, {"nombre": "contar", "firma": "contar(xs: list) -> int"}, ["contar([1, 2, 3]) -> 3"])["ok"])
+        self.assertTrue(tools.validar_ejemplos(None, {"nombre": "valido", "firma": "valido(x: float) -> bool"}, ["valido(5.0) -> True"])["ok"])
+
+
+class FormulaUsesArgumentsTest(unittest.TestCase):
+    def test_formula_must_use_call_numbers(self):
+        tools = _dev_tools()
+        fn = {"nombre": "subtotal", "firma": "subtotal(precios: list) -> float"}
+        res = tools.validar_ejemplos(None, fn, [
+            "subtotal([10.0, 20.0]) -> (100.0 - 5.0) * 0.21",   # fórmula copiada: no usa 10 ni 20
+            "subtotal([10.0, 20.0]) -> 10.0 + 20.0",
+            "subtotal([]) -> 0.0",
+        ])
+        self.assertTrue(res["ok"])
+        self.assertEqual([c["esperado"] for c in res["casos"]], [30.0, 0.0])
+        self.assertIn("no usa ningún número de la llamada", res["descartados"][0])

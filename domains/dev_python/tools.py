@@ -17,7 +17,7 @@ from typing import Any
 
 from braincontext.blocks import find_block, parse_blocks, strip_code_fences
 from braincontext.codetools import ensure_imports, insert_block, read_block, replace_block, write_file
-from braincontext.expr import ExprError, compile_expr, evaluate, referenced_facts
+from braincontext.expr import ExprError, MissingFact, compile_expr, evaluate, referenced_facts
 from braincontext.tools import ToolContext, ToolError, ToolRegistry
 
 MAX_MODULOS = 4
@@ -85,6 +85,125 @@ def _arg_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
 # --- Plan --------------------------------------------------------------------------
 
 
+def _firma_normalizada(fn: dict[str, Any]) -> str | None:
+    node, err = _parse_signature(str(fn.get("firma", "")))
+    if err or node is None:
+        return None
+    node.name = "_"
+    return ast.unparse(node.args) + "->" + (ast.unparse(node.returns) if node.returns is not None else "")
+
+
+def _fusionar_modulos(modulos: Any, normalizaciones: list[str]) -> Any:
+    """ADR 0014/0021: módulos con el mismo nombre (normalizado) se fusionan en uno."""
+    if not isinstance(modulos, list):
+        return modulos
+    fusionados: list[Any] = []
+    por_nombre: dict[str, dict[str, Any]] = {}
+    for mod in modulos:
+        nombre = normalize_ident(mod.get("nombre")) if isinstance(mod, dict) else None
+        if nombre and nombre in por_nombre and isinstance(mod.get("funciones"), list):
+            destino = por_nombre[nombre]
+            destino["funciones"] = list(destino.get("funciones") or []) + list(mod["funciones"])
+            normalizaciones.append(f"módulo '{nombre}' repetido: se fusionan sus funciones")
+            continue
+        if nombre and isinstance(mod, dict):
+            mod = dict(mod)
+            por_nombre[nombre] = mod
+        fusionados.append(mod)
+    return fusionados
+
+
+def _deduplicar_funciones(modulos: Any, normalizaciones: list[str]) -> Any:
+    """ADR 0014: una función repetida con la misma firma en varios módulos se deja solo en el más afín por nombre."""
+    if not isinstance(modulos, list):
+        return modulos
+    apariciones: dict[str, list[tuple[int, int]]] = {}
+    for i, mod in enumerate(modulos):
+        if isinstance(mod, dict) and isinstance(mod.get("funciones"), list):
+            for j, fn in enumerate(mod["funciones"]):
+                if isinstance(fn, dict) and normalize_ident(fn.get("nombre")):
+                    apariciones.setdefault(normalize_ident(fn["nombre"]), []).append((i, j))
+    quitar: set[tuple[int, int]] = set()
+    for nombre, lugares in apariciones.items():
+        if len(lugares) < 2:
+            continue
+        firmas = {_firma_normalizada(modulos[i]["funciones"][j]) for i, j in lugares}
+        if len(firmas) != 1 or None in firmas:
+            continue  # firmas distintas: es un conflicto real, lo reporta validar_plan
+        raices = {t[:5] for t in nombre.split("_") if len(t) >= 4}
+
+        def afinidad(lugar: tuple[int, int]) -> tuple[bool, int, int]:
+            mod = modulos[lugar[0]]
+            mod_raices = {t[:5] for t in (normalize_ident(mod.get("nombre")) or "").split("_") if len(t) >= 4}
+            unica = len(mod["funciones"]) == 1  # quitarla dejaría el módulo vacío
+            return (not unica, -len(raices & mod_raices), lugares.index(lugar))
+
+        elegido = min(lugares, key=afinidad)
+        quitar |= {l for l in lugares if l != elegido}
+        normalizaciones.append(f"función '{nombre}' repetida en {len(lugares)} módulos: se deja en '{normalize_ident(modulos[elegido[0]].get('nombre'))}'")
+    if not quitar:
+        return modulos
+    return [
+        {**mod, "funciones": [fn for j, fn in enumerate(mod["funciones"]) if (i, j) not in quitar]}
+        if isinstance(mod, dict) and isinstance(mod.get("funciones"), list) else mod
+        for i, mod in enumerate(modulos)
+    ]
+
+
+_SEPARADORES = re.compile(r"\s*(?:→|=>)\s*")
+_EXCEPCION = re.compile(r"^(?:raises?|lanza|levanta|error:?)?\s*([A-Z]\w*(?:Error|Exception))\s*$", re.I)
+
+
+def parse_ejemplo(texto: Any, nombre: str, node: ast.FunctionDef) -> tuple[dict[str, Any] | None, str | None]:
+    """ADR 0019: 'f(1, 2) -> 3' -> {'llamada': 'f(1, 2)', 'esperado': 3} | {'llamada': ..., 'excepcion': 'ValueError'}."""
+    if not isinstance(texto, str):
+        return None, f"ejemplo {texto!r} no es texto"
+    limpio = _SEPARADORES.sub(" -> ", texto.strip())
+    if "->" not in limpio:
+        return None, f"ejemplo '{texto}' sin '->'; usa el formato {nombre}(argumentos) -> resultado"
+    izquierda, derecha = (p.strip() for p in limpio.rsplit("->", 1))
+    try:
+        call = ast.parse(izquierda, mode="eval").body
+    except SyntaxError:
+        return None, f"ejemplo '{texto}': la llamada no es Python válido"
+    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id != nombre and normalize_ident(call.func.id) == nombre:
+        call.func.id = nombre  # el ejemplo sigue la normalización del nombre (ADR 0014)
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == nombre):
+        return None, f"ejemplo '{texto}': la parte izquierda debe ser una llamada a {nombre}(...)"
+    try:
+        for valor in [*call.args, *(k.value for k in call.keywords)]:
+            ast.literal_eval(valor)
+    except (ValueError, SyntaxError, TypeError):
+        return None, f"ejemplo '{texto}': los argumentos deben ser valores literales (números, textos, listas, diccionarios)"
+    a = node.args
+    posicionales = a.posonlyargs + a.args
+    obligatorios = len(posicionales) - len(a.defaults)
+    n = len(call.args) + len(call.keywords)
+    if (n < obligatorios or (n > len(posicionales) + len(a.kwonlyargs) and not a.vararg and not a.kwarg)):
+        return None, f"ejemplo '{texto}': {n} argumentos, pero la firma de {nombre} espera {obligatorios} obligatorios"
+    if m := _EXCEPCION.match(derecha):
+        exc = m.group(1)
+        import builtins
+        if not (isinstance(getattr(builtins, exc, None), type) and issubclass(getattr(builtins, exc), BaseException)):
+            return None, f"ejemplo '{texto}': '{exc}' no es una excepción integrada de Python (usa ValueError, TypeError…)"
+        return {"llamada": ast.unparse(call), "excepcion": exc}, None
+    try:
+        esperado = ast.literal_eval(derecha)
+        return {"llamada": ast.unparse(call), "esperado": esperado}, None
+    except (ValueError, SyntaxError, TypeError):
+        pass
+    # ADR 0020: el resultado es una fórmula; el LLM formula y el motor calcula.
+    try:
+        esperado = evaluate(derecha, {})
+    except MissingFact as exc:
+        return None, f"ejemplo '{texto}': la fórmula solo puede usar números ('{exc.key}' no lo es); escribe los valores de la llamada, por ejemplo area_rectangulo(3.0, 4.0) -> 3.0 * 4.0"
+    except ExprError as exc:
+        return None, f"ejemplo '{texto}': el resultado '{derecha}' no es un valor, una excepción ni una fórmula válida ({exc})"
+    if isinstance(esperado, float) and esperado != esperado:  # NaN
+        return None, f"ejemplo '{texto}': la fórmula no da un número"
+    return {"llamada": ast.unparse(call), "esperado": esperado, "formula": derecha}, None
+
+
 def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "") -> dict[str, Any]:
     """Valida el plan del LLM. Normaliza lo mecánico (ADR 0014) y devuelve errores concretos del resto."""
     errores: list[str] = []
@@ -101,6 +220,8 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
     funciones: list[dict[str, Any]] = []
     vistos_mod: set[str] = set()
     vistos_fn: set[str] = set()
+    modulos = _fusionar_modulos(modulos, normalizaciones)
+    modulos = _deduplicar_funciones(modulos, normalizaciones)
     for i, mod in enumerate(modulos):
         if not isinstance(mod, dict):
             errores.append(f"modulos[{i}] debe ser un objeto")
@@ -135,9 +256,10 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
             if err:
                 errores.append(f"{where}: {err}; usa el formato {nombre}(parametro: tipo) -> tipo")
                 continue
-            if node.name != nombre and normalize_ident(node.name) in (nombre, normalize_ident(original)):
+            otros_nombres = {normalize_ident(f.get("nombre")) for m in modulos if isinstance(m, dict) for f in (m.get("funciones") or []) if isinstance(f, dict)}
+            if node.name != nombre and (normalize_ident(node.name) in (nombre, normalize_ident(original)) or normalize_ident(node.name) not in otros_nombres):
                 normalizaciones.append(f"{where}.firma: '{node.name}' → '{nombre}'")
-                node.name = nombre  # la firma se ajusta al nombre normalizado
+                node.name = nombre  # el nombre de la función manda; la firma se ajusta (ADR 0014)
             if node.name != nombre:
                 errores.append(f"{where}: la firma define '{node.name}' pero la función se llama '{nombre}'; usa la firma {nombre}(...)")
                 continue
@@ -156,7 +278,8 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
                 "firma": firma,
                 "descripcion": str(fn.get("descripcion", "")),
                 "devuelve": devuelve,
-                "ejemplos": [str(x) for x in fn.get("ejemplos", []) if isinstance(x, (str, int, float))],
+                "ejemplos": [str(x) for x in (fn.get("ejemplos") or []) if isinstance(x, (str, int, float))][:3],  # ADR 0023: orientativos
+                "casos": [],
                 "archivo": f"{paquete}/{nombre_mod}.py",
                 "test_archivo": f"tests/test_{nombre_mod}.py",
                 "test_clase": f"Test{_camel(nombre_mod)}",
@@ -178,9 +301,14 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
         rid = _ident(r.get("id"), f"reglas_negocio[{i}].id", errores, normalizaciones)
         if rid is None:
             continue
-        if rid in vistas_r or rid in vistos_fn:
-            errores.append(f"id de regla duplicado o igual a una función: '{rid}'; usa por ejemplo 'regla_{rid}'")
+        if rid in vistas_r:
+            normalizaciones.append(f"regla '{rid}' repetida: se conserva la primera")
             continue
+        if rid in vistos_fn:
+            normalizaciones.append(f"regla '{rid}' se llama igual que una función: → 'regla_{rid}'")
+            rid = f"regla_{rid}"
+            if rid in vistas_r:
+                continue
         vistas_r.add(rid)
         reglas_ok.append({"id": rid, "descripcion": str(r.get("descripcion", ""))})
 
@@ -387,11 +515,126 @@ def _start(node: ast.AST) -> int:
     return min([d.lineno for d in decos] + [node.lineno])
 
 
+def _numeros(nodo: Any) -> set[float]:
+    """Números literales (no booleanos) contenidos en un valor o nodo AST, recorriendo listas y diccionarios."""
+    if isinstance(nodo, ast.AST):
+        return {float(n.value) for n in ast.walk(nodo) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)}
+    if isinstance(nodo, bool):
+        return set()
+    if isinstance(nodo, (int, float)):
+        return {float(nodo)}
+    if isinstance(nodo, (list, tuple, set)):
+        return set().union(*(_numeros(x) for x in nodo)) if nodo else set()
+    if isinstance(nodo, dict):
+        return _numeros(list(nodo.values()))
+    return set()
+
+
+def _formula_usa_argumentos(ejemplo: str, caso: dict[str, Any]) -> str | None:
+    """ADR 0022: una fórmula debe usar algún número de la llamada (evita copiar fórmulas de otras funciones)."""
+    if "formula" not in caso:
+        return None
+    call = ast.parse(caso["llamada"], mode="eval").body
+    argumentos = _numeros([ast.literal_eval(a) for a in [*call.args, *(k.value for k in call.keywords)]])  # type: ignore[union-attr]
+    if not argumentos - {0.0}:
+        return None
+    if _numeros(ast.parse(caso["formula"], mode="eval")) & argumentos:
+        return None
+    return (f"en '{ejemplo}' la fórmula no usa ningún número de la llamada {caso['llamada']}; "
+            f"calcula el resultado a partir de esos argumentos y de las reglas del contexto")
+
+
+def _exigir_formula(ejemplo: str, caso: dict[str, Any]) -> str | None:
+    """ADR 0022: un resultado decimal escrito a mano se rechaza, salvo 0 o un valor igual a un argumento."""
+    esperado = caso.get("esperado")
+    if "formula" in caso or "excepcion" in caso or isinstance(esperado, bool) or not isinstance(esperado, (int, float)):
+        return None
+    if esperado == 0:
+        return None
+    call = ast.parse(caso["llamada"], mode="eval").body
+    argumentos = [ast.literal_eval(a) for a in [*call.args, *(k.value for k in call.keywords)]]  # type: ignore[union-attr]
+    if any(isinstance(a, (int, float)) and not isinstance(a, bool) and a == esperado for a in argumentos):
+        return None
+    llamada = caso["llamada"]
+    return (f"en '{ejemplo}' el resultado {esperado!r} es un número escrito a mano; escribe la fórmula con los números "
+            f"de la llamada para que el sistema la calcule (por ejemplo, area_rectangulo(3.0, 4.0) -> 3.0 * 4.0)")
+
+
+def validar_ejemplos(ctx: ToolContext, fn: Any, ejemplos: Any) -> dict[str, Any]:
+    """ADR 0021: analiza los ejemplos de una función y calcula sus fórmulas. ok si hay al menos uno válido."""
+    if not isinstance(fn, dict):
+        return {"ok": False, "error": "falta la función", "casos": []}
+    node, err = _parse_signature(str(fn.get("firma", "")))
+    if err or node is None:
+        return {"ok": False, "error": err, "casos": []}
+    node.name = fn["nombre"]
+    casos: list[dict[str, Any]] = []
+    descartados: list[str] = []
+    decimal = node.returns is not None and ast.unparse(node.returns) in {"float", "Decimal", "decimal.Decimal"}
+    for ejemplo in ejemplos if isinstance(ejemplos, list) else []:
+        caso, error = parse_ejemplo(ejemplo, fn["nombre"], node)
+        if not error and decimal:
+            error = _exigir_formula(ejemplo, caso)
+        if not error:
+            error = _formula_usa_argumentos(ejemplo, caso)
+        if error:
+            descartados.append(error)
+        elif caso not in casos:
+            casos.append(caso)
+    if not casos:
+        detalle = "; ".join(descartados[:3]) or "no se recibió ningún ejemplo"
+        return {"ok": False, "error": f"ningún ejemplo válido: {detalle}", "casos": [], "descartados": descartados}
+    return {"ok": True, "error": None, "casos": casos, "descartados": descartados}
+
+
+def tests_desde_ejemplos(ctx: ToolContext, fn: Any, casos: Any = None) -> dict[str, Any]:
+    """ADR 0019/0021: un test por ejemplo validado, sin LLM."""
+    casos = casos if isinstance(casos, list) and casos else (fn.get("casos") if isinstance(fn, dict) else None)
+    if not isinstance(fn, dict) or not casos:
+        return {"ok": False, "error": "la función no tiene ejemplos válidos", "metodos": []}
+    metodos: list[str] = []
+    for i, caso in enumerate(casos, start=1):
+        cabecera = f"def test_{fn['nombre']}_ejemplo_{i}(self):\n"
+        if "excepcion" in caso:
+            cuerpo = f"    with self.assertRaises({caso['excepcion']}):\n        {caso['llamada']}\n"
+        elif isinstance(caso["esperado"], float):
+            places = 2 if "formula" in caso else 6  # ADR 0020: las fórmulas no redondean, las implementaciones sí
+            cuerpo = f"    self.assertAlmostEqual({caso['llamada']}, {caso['esperado']!r}, places={places})\n"
+        else:
+            cuerpo = f"    self.assertEqual({caso['llamada']}, {caso['esperado']!r})\n"
+        if "formula" in caso:
+            cuerpo = f"    # {caso['esperado']!r} = {caso['formula']}\n" + cuerpo
+        metodos.append(cabecera + cuerpo)
+    res = insert_block(ctx, fn["test_archivo"], "\n\n".join(metodos), parent=fn["test_clase"])
+    res["metodos"] = [f"test_{fn['nombre']}_ejemplo_{i}" for i in range(1, len(metodos) + 1)]
+    res["formulas"] = [c["formula"] for c in casos if "formula" in c]
+    return res
+
+
+_TEST_DEL_PLAN = re.compile(r"_ejemplo_\d+$")
+
+
 # --- Implementación y corrección -----------------------------------------------------------
 
 
-def contexto_funcion(ctx: ToolContext, fn: Any) -> dict[str, Any]:
-    """Contexto mínimo para implementar una función: su stub, sus tests y las firmas del módulo."""
+def _modulo(fn: dict[str, Any]) -> str:
+    return fn["archivo"].removesuffix(".py").replace("/", ".")
+
+
+def _plan_por_nombre(funciones: Any) -> dict[str, dict[str, Any]]:
+    return {f["nombre"]: f for f in funciones if isinstance(f, dict) and "nombre" in f} if isinstance(funciones, list) else {}
+
+
+def catalogo(funciones: Any, excluir: str | None = None) -> list[str]:
+    """ADR 0018: una línea por función del plan con su import, firma y contrato de retorno."""
+    return [
+        f"from {_modulo(f)} import {nombre}  # {f.get('firma', nombre)} — {f.get('devuelve', '')}".rstrip(" —")
+        for nombre, f in _plan_por_nombre(funciones).items() if nombre != excluir
+    ]
+
+
+def contexto_funcion(ctx: ToolContext, fn: Any, funciones: Any = None) -> dict[str, Any]:
+    """Contexto mínimo para implementar una función: su stub, sus tests, las firmas del módulo y el catálogo del sistema."""
     if not isinstance(fn, dict):
         return {"ok": False, "error": "falta la función"}
     stub = read_block(ctx, fn["archivo"], fn["nombre"])
@@ -401,11 +644,19 @@ def contexto_funcion(ctx: ToolContext, fn: Any) -> dict[str, Any]:
     pattern = re.compile(rf"\b{re.escape(fn['nombre'])}\b")
     tests = [b.content for b in parse_blocks(test_text, fn["test_archivo"]) if b.kind == "method" and pattern.search(b.content)]
     otras = [b.signature for b in parse_blocks(ctx.read_text(fn["archivo"]), fn["archivo"]) if b.kind == "function" and b.path != fn["nombre"]]
-    return {"ok": True, "stub": stub["content"], "hash": stub["hash"], "tests": tests, "otras_funciones": otras}
+    return {"ok": True, "stub": stub["content"], "hash": stub["hash"], "tests": tests, "otras_funciones": otras,
+            "catalogo": catalogo(funciones, excluir=fn["nombre"])}
 
 
-def _check_function(codigo: Any, nombre: str, arg_names: list[str] | None) -> tuple[str | None, str, list[str]]:
-    """Valida que el código define la función 'nombre'. Devuelve (error, código_función, imports_extraídos)."""
+def _check_function(
+    codigo: Any, nombre: str, arg_names: list[str] | None,
+    plan: dict[str, dict[str, Any]] | None = None, archivo: str | None = None,
+) -> tuple[str | None, str, list[str]]:
+    """Valida que el código define la función 'nombre'. Devuelve (error, código_función, imports).
+
+    Con el plan (ADR 0018): rechaza redefiniciones de funciones del sistema y añade los imports de las
+    funciones del plan que llama y están en otro módulo.
+    """
     tree, text, err = _normalize_code(codigo)
     if err:
         return err, "", []
@@ -424,20 +675,72 @@ def _check_function(codigo: Any, nombre: str, arg_names: list[str] | None) -> tu
         return f"la función debe mantener los parámetros {arg_names}; tiene {_arg_names(node)}", "", []
     if any(isinstance(n, ast.Raise) and n.exc is not None and "NotImplementedError" in ast.unparse(n.exc) for n in ast.walk(node)):
         return "la función sigue lanzando NotImplementedError; impleméntala", "", []
+    if plan:
+        for n in ast.walk(node):
+            if n is not node and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in plan:
+                return (f"no redefinas {n.name} dentro de {nombre}: ya existe en {_modulo(plan[n.name])}; "
+                        f"llámala directamente ({n.name}(...)), el import se añade solo"), "", []
+        locales = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        locales |= set(_arg_names(node))
+        llamadas = {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        for nombre_llamado in sorted(llamadas & set(plan)):
+            destino = plan[nombre_llamado]
+            if nombre_llamado != nombre and nombre_llamado not in locales and destino["archivo"] != archivo:
+                imports.append(f"from {_modulo(destino)} import {nombre_llamado}")
     return None, "".join(lines[_start(node) - 1 : node.end_lineno]), imports
 
 
-def implementar_funcion(ctx: ToolContext, archivo: str, funcion: str, codigo: Any, imports: Any = None, expected_hash: str | None = None) -> dict[str, Any]:
+def _limpiar_imports(ctx: ToolContext, archivo: str, lineas: list[Any]) -> list[str]:
+    """ADR 0014: quita comentarios, imports del propio módulo (circulares) y nombres que el fichero ya define o importa."""
+    propio = archivo.removesuffix(".py").replace("/", ".")
+    try:
+        existentes = ast.parse(ctx.read_text(archivo))
+    except (SyntaxError, ToolError):
+        existentes = ast.Module(body=[], type_ignores=[])
+    ya: set[str] = set()
+    for n in existentes.body:
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            ya |= {(a.asname or a.name).split(".")[0] for a in n.names}
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            ya.add(n.name)
+    limpias: list[str] = []
+    for linea in lineas:
+        if not isinstance(linea, str):
+            continue
+        texto = linea.split("#", 1)[0].strip()
+        try:
+            nodo = ast.parse(texto).body[0] if texto else None
+        except SyntaxError:
+            nodo = None
+        if not isinstance(nodo, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(nodo, ast.ImportFrom) and nodo.module == propio:
+            continue  # importarse a sí mismo provoca un import circular
+        nombres = [a for a in nodo.names if (a.asname or a.name).split(".")[0] not in ya]
+        if not nombres:
+            continue
+        nodo.names = nombres
+        texto = ast.unparse(nodo)
+        if texto not in limpias:
+            limpias.append(texto)
+            ya |= {(a.asname or a.name).split(".")[0] for a in nombres}
+    return limpias
+
+
+def implementar_funcion(
+    ctx: ToolContext, archivo: str, funcion: str, codigo: Any, imports: Any = None,
+    expected_hash: str | None = None, funciones: Any = None,
+) -> dict[str, Any]:
     """Sustituye el stub por la implementación, si mantiene nombre y parámetros y compila."""
     stub = read_block(ctx, archivo, funcion)
     if not stub.get("found"):
         return {"ok": False, "error": stub.get("error")}
     stub_node = ast.parse(textwrap.dedent(stub["content"])).body[0]
     codigo, normalizaciones = quitar_datos(codigo)
-    err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node))  # type: ignore[arg-type]
+    err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo)  # type: ignore[arg-type]
     if err:
         return {"ok": False, "error": err}
-    lines = [i for i in (list(imports) if isinstance(imports, list) else []) + extra_imports if isinstance(i, str) and i.strip()]
+    lines = _limpiar_imports(ctx, archivo, (list(imports) if isinstance(imports, list) else []) + extra_imports)
     if lines:
         imp = ensure_imports(ctx, archivo, lines)
         if not imp["ok"]:
@@ -486,11 +789,19 @@ def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[
                 break
     if impl_archivo and impl_bloque:
         ib = read_block(ctx, impl_archivo, impl_bloque)
+        if ib.get("found") and ib["kind"] not in {"function", "method"}:
+            # p. ej. un error en la línea de imports: la función a corregir es la que llama el test
+            ib = {"found": False}
+            for fn in fns:
+                if re.search(rf"\b{re.escape(fn['nombre'])}\s*\(", test_code):
+                    impl_archivo, ib = fn["archivo"], read_block(ctx, fn["archivo"], fn["nombre"])
+                    break
         if ib.get("found"):
             info.update(impl_archivo=impl_archivo, impl_bloque=ib["path"], impl_codigo=ib["content"], impl_hash=ib["hash"])
             fn = next((f for f in fns if f["nombre"] == ib["path"].split(".")[-1]), None)
             if fn:
                 info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), ejemplos=fn["ejemplos"])
+    info["catalogo"] = catalogo(fns, excluir=(info.get("impl_bloque") or "").split(".")[-1] or None)
     return info
 
 
@@ -531,7 +842,7 @@ def elegir_fallo(ctx: ToolContext, pruebas: Any, historial: Any = None, funcione
     return elegido
 
 
-def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None) -> dict[str, Any]:
+def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None, funciones: Any = None) -> dict[str, Any]:
     """Aplica la corrección propuesta al bloque de implementación o al de test, con hash esperado."""
     if not isinstance(info, dict) or not info.get("ok"):
         return {"ok": False, "error": "no hay contexto del fallo"}
@@ -541,10 +852,12 @@ def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, 
             return {"ok": False, "error": "no se localizó la implementación; corrige el test"}
         nombre = info["impl_bloque"].split(".")[-1]
         current = ast.parse(textwrap.dedent(info["impl_codigo"])).body[0]
-        err, source, extra = _check_function(codigo, nombre, _arg_names(current))  # type: ignore[arg-type]
+        if not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return {"ok": False, "error": f"el fallo apunta a '{info['impl_bloque']}', que no es una función; corrige el test o la función que llama"}
+        err, source, extra = _check_function(codigo, nombre, _arg_names(current), _plan_por_nombre(funciones), info["impl_archivo"])  # type: ignore[arg-type]
         if err:
             return {"ok": False, "error": err}
-        lines = [i for i in (list(imports) if isinstance(imports, list) else []) + extra if isinstance(i, str) and i.strip()]
+        lines = _limpiar_imports(ctx, info["impl_archivo"], (list(imports) if isinstance(imports, list) else []) + extra)
         expected = info["impl_hash"]
         if lines:
             imp = ensure_imports(ctx, info["impl_archivo"], lines)
@@ -563,6 +876,8 @@ def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, 
         if cambios:
             tree = ast.parse(text)
         nombre = info["test_bloque"].split(".")[-1]
+        if _TEST_DEL_PLAN.search(nombre):  # ADR 0019: los tests del plan no se tocan
+            return {"ok": False, "error": f"{nombre} sale de los ejemplos del plan y no se puede modificar: corrige la implementación"}
         body = tree.body[0].body if len(tree.body) == 1 and isinstance(tree.body[0], ast.ClassDef) else tree.body
         defs = [n for n in body if isinstance(n, ast.FunctionDef) and n.name == nombre]
         if len(defs) != 1:
@@ -704,6 +1019,8 @@ def register(registry: ToolRegistry) -> None:
     registry.register("elegir_fallo", elegir_fallo)
     registry.register("crear_estructura", crear_estructura, effect="write")
     registry.register("insertar_test", insertar_test, effect="write")
+    registry.register("tests_desde_ejemplos", tests_desde_ejemplos, effect="write")
+    registry.register("validar_ejemplos", validar_ejemplos)
     registry.register("implementar_funcion", implementar_funcion, effect="write")
     registry.register("aplicar_correccion", aplicar_correccion, effect="write")
     registry.register("construir_celula_regla", construir_celula_regla, effect="write")

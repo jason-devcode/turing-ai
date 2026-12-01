@@ -5,7 +5,8 @@
     {
       "tool": "contexto_funcion",
       "args": {
-        "fn": "{fn}"
+        "fn": "{fn}",
+        "funciones": "{plan.funciones}"
       },
       "as": "implementar.ctx"
     }
@@ -15,6 +16,7 @@
       "Implementa UNA función Python a partir de su stub (datos.implementar.ctx.stub): firma, descripción y ejemplos.",
       "Los tests que debe pasar están en datos.implementar.ctx.tests. Hazlos pasar sin cambiar la firma.",
       "datos.implementar.ctx.otras_funciones son las firmas de otras funciones del mismo módulo; puedes llamarlas.",
+      "datos.implementar.ctx.catalogo lista las demás funciones del sistema (import, firma y qué devuelve). Si necesitas una, llámala por su nombre: el import se añade solo. Nunca la reescribas dentro de tu función.",
       "datos.plan.reglas son las reglas de negocio del sistema: respétalas si afectan a esta función.",
       "Si datos.implementar.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
     ],
@@ -22,11 +24,13 @@
       "implementar.ctx.stub",
       "implementar.ctx.tests",
       "implementar.ctx.otras_funciones",
+      "implementar.ctx.catalogo",
       "plan.reglas",
       "implementar.resultado.error"
     ],
     "rules": [
       "devuelve solo la función completa (def con la misma firma y parámetros), sin tests ni otras funciones",
+      "no definas dentro de tu función otras funciones del sistema: llámalas",
       "'datos' solo describe la información que recibes: no lo uses en el código",
       "no dejes raise NotImplementedError",
       "solo biblioteca estándar; pon en imports las líneas import que necesites (lista vacía si ninguna)",
@@ -53,7 +57,8 @@
         "funcion": "{fn.nombre}",
         "codigo": "{implementar.codigo}",
         "imports": "{implementar.imports}",
-        "expected_hash": "{get('implementar.ctx.hash')}"
+        "expected_hash": "{get('implementar.ctx.hash')}",
+        "funciones": "{plan.funciones}"
       },
       "as": "implementar.resultado"
     }

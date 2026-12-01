@@ -29,3 +29,9 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0015](0015-acotar-salidas-y-priorizar-correcciones.md) | Acotar salidas de modelos pequeños y priorizar correcciones por impacto | Aceptado |
 | [0016](0016-atasco-por-grupos-sin-intentar.md) | El progreso de un bucle con rotación incluye lo que queda por intentar | Aceptado |
 | [0017](0017-contrato-de-retorno-en-el-plan.md) | Contrato de retorno explícito en el plan (qué devuelve y en qué unidades) | Aceptado |
+| [0018](0018-catalogo-de-funciones-e-imports-automaticos.md) | Catálogo de funciones del sistema e imports automáticos | Aceptado |
+| [0019](0019-tests-desde-los-ejemplos-del-plan.md) | Tests generados desde los ejemplos del plan: una sola fuente de verdad | Sustituido por 0023 |
+| [0020](0020-ejemplos-como-formulas.md) | Resultados de los ejemplos como fórmulas: el LLM formula, el motor calcula | Aceptado |
+| [0021](0021-ejemplos-por-funcion.md) | Ejemplos en una célula propia por función | Sustituido por 0023 |
+| [0022](0022-exigir-formulas.md) | Las fórmulas en resultados decimales son obligatorias | Sustituido por 0023 |
+| [0023](0023-volver-a-tests-del-llm.md) | Volver a los tests escritos por el LLM como estrategia por defecto | Aceptado |

@@ -85,6 +85,8 @@ class ToolRegistry:
             raise
         except TypeError as exc:
             raise ToolError(f"argumentos inválidos para {name}: {exc}") from exc
+        except Exception as exc:  # una herramienta defectuosa no tumba la red: queda como error del paso
+            raise ToolError(f"fallo interno en {name}: {type(exc).__name__}: {exc}") from exc
 
 
 # --- Herramientas incluidas ---------------------------------------------------

@@ -32,3 +32,8 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H010](H010-acotar-salidas-y-priorizar-correcciones.md) | Acotar las salidas del modelo de código y priorizar las correcciones | Hecha |
 | [H011](H011-atasco-por-grupos-y-decimales.md) | Detección de atasco por grupos y comparación de decimales | Hecha |
 | [H012](H012-datos-en-codigo-y-contrato-de-retorno.md) | Quitar `datos` del código y explicitar qué devuelve cada función | Hecha |
+| [H013](H013-catalogo-de-funciones-entre-modulos.md) | Catálogo de funciones del sistema e imports entre módulos | Hecha |
+| [H014](H014-tests-desde-los-ejemplos-del-plan.md) | Tests generados desde los ejemplos del plan, sin LLM | Hecha |
+| [H015](H015-ejemplos-como-formulas.md) | Resultados de los ejemplos del plan como fórmulas calculadas por el motor | Hecha |
+| [H016](H016-exigir-formulas.md) | Exigir fórmulas en los resultados numéricos de los ejemplos | Hecha |
+| [H017](H017-volver-a-tests-del-llm.md) | Volver a los tests escritos por el LLM (estrategia de H012) | Hecha |
