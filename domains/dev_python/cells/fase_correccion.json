@@ -11,7 +11,7 @@
     "body": "corregir",
     "until": "get('pruebas.ok', false)",
     "max_iter": 8,
-    "progress": "str(get('pruebas.firma')) + '#' + str(get('fallo.grupos_sin_intentar'))",
+    "progress": "str(get('pruebas.firma')) + '#' + str(get('fallo.grupos_sin_intentar')) + '#' + str(get('corregir.obligado'))",
     "patience": 3
   },
   "conclusion": "Ciclo de corrección: {fase_correccion.loop.iteraciones} vueltas{' (atasco: el mismo fallo se repite)' if fase_correccion.loop.atasco else ''}.",

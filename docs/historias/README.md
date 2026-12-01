@@ -41,3 +41,5 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H019](H019-medicion-con-plan-fijo.md) | Medir las estrategias con el plan fijo y varias repeticiones | Hecha |
 | [H020](H020-revisar-el-plan.md) | Revisar el plan contra el contexto antes de construir | Hecha |
 | [H021](H021-empezar-por-una-funcion.md) | Empezar por un sistema de una sola función e ir mejorando poco a poco | En curso |
+| [H022](H022-parches-frente-a-soluciones.md) | Más parches que soluciones: revisar el enfoque | En curso |
+| [H023](H023-validadores-estandar.md) | Validar el código generado con herramientas estándar en lugar de parches | Hecha |

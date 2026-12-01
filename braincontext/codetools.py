@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
+import ast
+import textwrap
+
 from .blocks import (
+    strip_code_fences,
     BlockError,
     Block,
     blocks_containing,
@@ -53,12 +58,104 @@ def _fail(error: str, **extra: Any) -> dict[str, Any]:
     return {"ok": False, "error": error, **extra}
 
 
-def _commit(target: Path, file_path: str, new_text: str, **extra: Any) -> dict[str, Any]:
+# --- Validación estándar (ADR 0029): ruff + comprobación de importación -------------------
+
+_RUFF_SELECT = "E9,F"
+_RUFF_IGNORE = "F841,F541"  # variables locales sin usar y f-strings sin variables: estilo, no errores
+
+
+def ruff_path() -> str:
+    """Ruff es obligatorio para editar código (ADR 0029). Se busca junto al intérprete (entorno virtual) o en el PATH."""
+    candidato = Path(sys.executable).parent / "ruff"
+    if candidato.is_file():
+        return str(candidato)
+    encontrado = shutil.which("ruff")
+    if encontrado:
+        return encontrado
+    raise ToolError("ruff no está instalado: activa el entorno virtual (env/) e instala las dependencias con "
+                    "'pip install -r requirements.txt'")
+
+
+def _ruff(args: list[str], texto: str, file_path: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [ruff_path(), *args, "--isolated", "--stdin-filename", file_path, "-"],
+        input=texto, capture_output=True, text=True, timeout=30,
+    )
+
+
+def validar_python(texto: str, file_path: str) -> tuple[str, list[dict[str, Any]]]:
+    """Corrige imports no usados (salvo en tests) y devuelve (texto, errores E9/F de ruff con línea, código y mensaje)."""
+    es_test = Path(file_path).parts[:1] == ("tests",) or Path(file_path).name.startswith("test_")
+    if not es_test:
+        fix = _ruff(["check", "--fix", "--select", "F401", "--exit-zero", "--quiet"], texto, file_path)
+        if fix.returncode == 0 and fix.stdout.strip():
+            texto = fix.stdout
+    ignore = _RUFF_IGNORE + (",F401" if es_test else "")
+    res = _ruff(["check", "--select", _RUFF_SELECT, "--ignore", ignore, "--output-format", "json", "--exit-zero"], texto, file_path)
+    try:
+        crudos = json.loads(res.stdout or "[]")
+    except json.JSONDecodeError:
+        raise ToolError(f"ruff no devolvió JSON: {(res.stderr or res.stdout)[-300:]}")
+    errores = [{"linea": e["location"]["row"], "codigo": e["code"] or "E999", "mensaje": e["message"]} for e in crudos]
+    return texto, errores
+
+
+def comprobar_importacion(root: Path, file_path: str, timeout: int = 20) -> str | None:
+    """Importa el módulo editado en un subproceso aislado. Devuelve el error de Python o None."""
+    partes = list(Path(file_path).with_suffix("").parts)
+    if partes and partes[-1] == "__init__":
+        partes = partes[:-1]
+    if not partes:
+        return None
+    modulo = ".".join(partes)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", str(root)),
+           "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0"}
+    try:
+        proc = subprocess.run([sys.executable, "-c", f"import importlib; importlib.import_module({modulo!r})"],
+                              cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"importar {modulo} tardó más de {timeout} s"
+    if proc.returncode == 0:
+        return None
+    lineas = [l for l in proc.stderr.strip().splitlines() if l.strip()]
+    return lineas[-1] if lineas else f"no se pudo importar {modulo}"
+
+
+def _rango_bloques(texto: str, file_path: str, rutas: list[str] | None) -> list[tuple[int, int]]:
+    if not rutas:
+        return []
+    bloques = parse_blocks(texto, file_path)
+    rangos = []
+    for ruta in rutas:
+        b, _ = find_block(bloques, ruta)
+        if b is not None:
+            rangos.append((b.start, b.end))
+    return rangos
+
+
+def _commit(target: Path, file_path: str, new_text: str, bloques: list[str] | None = None, root: Path | None = None, **extra: Any) -> dict[str, Any]:
+    """Escribe tras validar. En Python: sintaxis, ruff (errores en los bloques editados) e importación del módulo (ADR 0029)."""
     if file_kind(file_path) == "python":
         err = python_syntax_error(new_text)
         if err:
             return _fail(f"el resultado no compila ({err}); no se ha escrito", **extra)
+        if bloques is not None:
+            new_text, errores = validar_python(new_text, file_path)
+            rangos = _rango_bloques(new_text, file_path, bloques)
+            propios = [e for e in errores if e["codigo"].startswith("E9") or any(a <= e["linea"] <= b for a, b in rangos)]
+            if propios:
+                detalle = "; ".join(f"{e['codigo']} línea {e['linea']}: {e['mensaje']}" for e in propios[:5])
+                return _fail(f"ruff: {detalle}", ruff=propios, **extra)
+    anterior = target.read_text(encoding="utf-8") if target.is_file() else None
     _write_atomic(target, new_text)
+    if file_kind(file_path) == "python" and bloques is not None and root is not None:
+        fallo = comprobar_importacion(root, file_path)
+        if fallo:
+            if anterior is None:
+                target.unlink()
+            else:
+                _write_atomic(target, anterior)
+            return _fail(f"el módulo no se puede importar tras el cambio ({fallo}); no se ha aplicado", **extra)
     return {"ok": True, "error": None, **extra}
 
 
@@ -128,6 +225,15 @@ def write_file(ctx: ToolContext, file_path: str, content: str, overwrite: bool =
     return _commit(path, file_path, content if content.endswith("\n") else content + "\n", path=file_path, hash=content_hash(content))
 
 
+def _definicion(content: str) -> str | None:
+    """Nombre de la primera función o clase definida en el contenido (para localizar el bloque tras editarlo)."""
+    try:
+        cuerpo = ast.parse(textwrap.dedent(strip_code_fences(content))).body
+    except SyntaxError:
+        return None
+    return next((n.name for n in cuerpo if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))), None)
+
+
 def replace_block(ctx: ToolContext, file_path: str, block: Any, content: str, expected_hash: str | None = None) -> dict[str, Any]:
     """Sustituye un bloque. Si expected_hash no coincide con el bloque actual, no escribe (conflicto)."""
     try:
@@ -143,7 +249,9 @@ def replace_block(ctx: ToolContext, file_path: str, block: Any, content: str, ex
     if expected_hash and found.hash != expected_hash:
         return _fail(f"conflicto: el bloque cambió desde que se leyó (esperado {expected_hash}, actual {found.hash})", **base)
     new_text = replace_in_text(text, found, content)
-    result = _commit(path, file_path, new_text, **base)
+    nuevo_nombre = _definicion(content) or found.path
+    ruta_nueva = f"{found.parent}.{nuevo_nombre}" if found.parent else nuevo_nombre
+    result = _commit(path, file_path, new_text, bloques=[ruta_nueva, found.path], root=ctx.project_root, **base)
     if result["ok"]:
         new_found, _ = find_block(parse_blocks(new_text, file_path), found.path)
         result["new_hash"] = new_found.hash if new_found else None
@@ -164,7 +272,8 @@ def insert_block(ctx: ToolContext, file_path: str, content: str, parent: Any = N
     except BlockError as exc:
         return _fail(str(exc))
     before = {b.path for b in blocks}
-    result = _commit(path, file_path, new_text)
+    nuevos = [b.path for b in parse_blocks(new_text, file_path) if b.path not in before] if file_kind(file_path) != "python" or python_syntax_error(new_text) is None else []
+    result = _commit(path, file_path, new_text, bloques=nuevos, root=ctx.project_root)
     if result["ok"]:
         result["nuevos_bloques"] = [b.path for b in parse_blocks(new_text, file_path) if b.path not in before]
     return result
@@ -306,7 +415,9 @@ def compare_runs(ctx: ToolContext, before: Any, after: Any) -> dict[str, Any]:
         return {"fixed": [], "broken": [], "still_failing": sorted(failing_after), "regression": False}
     failing_before = {f["test"] for f in before.get("fallos", [])}
     passing_before = set(before.get("tests", [])) - failing_before
-    broken = sorted(failing_after & passing_before)
+    passing_after = set(after.get("tests", [])) - failing_after
+    # Un test que pasaba y ahora falla o ha desaparecido (p. ej. su fichero ya no se importa) está roto.
+    broken = sorted(passing_before - passing_after)
     return {
         "fixed": sorted(failing_before - failing_after),
         "broken": broken,

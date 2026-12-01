@@ -462,42 +462,6 @@ def _normalize_code(codigo: Any) -> tuple[ast.Module | None, str, str | None]:
         return None, text, f"el código no compila (línea {exc.lineno}: {exc.msg})"
 
 
-_DATOS_IMPORT = re.compile(r"^[ \t]*(?:import[ \t]+datos\b.*|from[ \t]+datos(?:\.\w+)*[ \t]+import[ \t].*)(?:\n|$)", re.M)
-_DATOS_RUTA = re.compile(r"\bdatos(?:\.[A-Za-z_]\w*)+")
-
-
-def quitar_datos(codigo: Any) -> tuple[Any, list[str]]:
-    """ADR 0014: 'datos' es el nombre de las entradas del prompt; si el código no lo define, se elimina.
-
-    datos.fn.calcular(1) -> calcular(1); import datos / from datos import x -> se quitan.
-    """
-    if not isinstance(codigo, str) or not re.search(r"\bdatos\b", codigo):
-        return codigo, []
-    try:
-        tree = ast.parse(textwrap.dedent(strip_code_fences(codigo)))
-    except SyntaxError:
-        tree = None
-    if tree is not None:
-        for n in ast.walk(tree):
-            if isinstance(n, ast.arg) and n.arg == "datos":
-                return codigo, []
-            if isinstance(n, ast.Name) and n.id == "datos" and isinstance(n.ctx, ast.Store):
-                return codigo, []
-            if isinstance(n, ast.ImportFrom) and not (n.module or "").startswith("datos"):
-                if any((a.asname or a.name) == "datos" for a in n.names):
-                    return codigo, []
-            if isinstance(n, ast.Import) and any(a.asname == "datos" for a in n.names):
-                return codigo, []
-    cambios: list[str] = []
-    nuevo = _DATOS_IMPORT.sub("", codigo)
-    if nuevo != codigo:
-        cambios.append("import de 'datos' eliminado")
-    final = _DATOS_RUTA.sub(lambda m: m.group(0).split(".")[-1], nuevo)
-    if final != nuevo:
-        cambios.append("rutas 'datos.…' reescritas")
-    return final, cambios
-
-
 def _float_literal(node: ast.AST) -> bool:
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
         node = node.operand
@@ -557,15 +521,7 @@ def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
 
 def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None) -> dict[str, Any]:
     """Valida uno o varios métodos test_* que usan la función y los inserta en la clase de test."""
-    codigo, normalizaciones = quitar_datos(codigo)
-    codigo, cambios_nombres = normalizar_nombres(codigo, {funcion, *_plan_por_nombre(funciones)})
-    normalizaciones += cambios_nombres
-    if isinstance(codigo, str) and isinstance(funcion, str):
-        # ADR 0014: los modelos pequeños copian la ruta del prompt (datos.fn.calcular(...)); se reescribe a calcular(...).
-        fixed = re.sub(rf"\b(?!self\.)(?:[A-Za-z_]\w*\.)+({re.escape(funcion)})\s*\(", r"\1(", codigo)
-        if fixed != codigo:
-            normalizaciones.append(f"llamadas '<ruta>.{funcion}(' → '{funcion}('")
-            codigo = fixed
+    normalizaciones: list[str] = []  # ADR 0029: nombres sin definir (datos., tildes…) los detecta ruff (F821)
     tree, text, err = _normalize_code(codigo)
     if err:
         return {"ok": False, "error": err}
@@ -828,14 +784,6 @@ def _limpiar_imports(ctx: ToolContext, archivo: str, lineas: list[Any]) -> list[
     return limpias
 
 
-def _nombres_usados(source: str) -> set[str]:
-    try:
-        tree = ast.parse(textwrap.dedent(source))
-    except SyntaxError:
-        return set()
-    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-
-
 def _insertar_imports_locales(source: str, lineas: list[str]) -> str:
     """Inserta imports al principio del cuerpo de la función (tras el docstring), con su sangría."""
     if not lineas:
@@ -853,23 +801,15 @@ def _insertar_imports_locales(source: str, lineas: list[str]) -> str:
 
 
 def _preparar_imports(ctx: ToolContext, archivo: str, source: str, lineas: list[Any], plan: dict[str, dict[str, Any]]) -> tuple[str, list[str], list[str]]:
-    """H021 (peldaño 3): limpia los imports propuestos, quita los que el código no usa y pone dentro de la función
-    los de funciones del plan de otros módulos (así no pueden formar imports circulares). Devuelve (source, globales, locales)."""
-    usados = _nombres_usados(source)
+    """Separa los imports propuestos: los de funciones del plan de otros módulos van dentro de la función (regla de diseño:
+    así no pueden formar ciclos); el resto, al principio del módulo. Los no usados o imposibles los detectan ruff (F401)
+    y la comprobación de importación (ADR 0029). Devuelve (source, globales, locales)."""
     modulos_plan = {_modulo(f) for f in plan.values()}
     globales: list[str] = []
     locales: list[str] = []
     for linea in _limpiar_imports(ctx, archivo, lineas):
         nodo = ast.parse(linea).body[0]
-        nombres = [a for a in nodo.names if (a.asname or a.name).split(".")[0] in usados]  # type: ignore[attr-defined]
-        if not nombres:
-            continue  # import no usado: se descarta
-        nodo.names = nombres  # type: ignore[attr-defined]
-        texto = ast.unparse(nodo)
-        if isinstance(nodo, ast.ImportFrom) and nodo.module in modulos_plan:
-            locales.append(texto)
-        else:
-            globales.append(texto)
+        (locales if isinstance(nodo, ast.ImportFrom) and nodo.module in modulos_plan else globales).append(linea)
     return _insertar_imports_locales(source, locales), globales, locales
 
 
@@ -882,19 +822,20 @@ def implementar_funcion(
     if not stub.get("found"):
         return {"ok": False, "error": stub.get("error")}
     stub_node = ast.parse(textwrap.dedent(stub["content"])).body[0]
-    codigo, normalizaciones = quitar_datos(codigo)
-    codigo, cambios_nombres = normalizar_nombres(codigo, {funcion, *_plan_por_nombre(funciones)})
-    normalizaciones += cambios_nombres
+    normalizaciones: list[str] = []
     err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo)  # type: ignore[arg-type]
     if err:
         return {"ok": False, "error": err}
     source, lines, _ = _preparar_imports(ctx, archivo, source, (list(imports) if isinstance(imports, list) else []) + extra_imports, _plan_por_nombre(funciones))
+    previo = ctx.read_text(archivo)
     if lines:
         imp = ensure_imports(ctx, archivo, lines)
         if not imp["ok"]:
             return {"ok": False, "error": f"imports: {imp['error']}"}
     # Añadir imports mueve las líneas del bloque pero no su contenido: el hash esperado sigue valiendo.
     res = replace_block(ctx, archivo, funcion, source, expected_hash=expected_hash)
+    if not res["ok"]:
+        write_file(ctx, archivo, previo, overwrite=True)  # la edición no se aplica: tampoco sus imports
     res["archivo"] = archivo
     res["normalizaciones"] = normalizaciones
     return res
@@ -1026,10 +967,7 @@ def aplicar_correccion(
         otro = "la implementación" if obligado == "test" else "el test"
         return {"ok": False, "error": f"ya se intentó corregir {otro} al menos 2 veces sin efecto para este test: ahora el objetivo debe ser '{obligado}'",
                 "objetivo": objetivo, "test": info.get("test")}
-    codigo, normalizaciones = quitar_datos(codigo)
-    nombres = set(_plan_por_nombre(funciones)) | {(info.get("impl_bloque") or "").split(".")[-1]} - {""}
-    codigo, cambios_nombres = normalizar_nombres(codigo, nombres)
-    normalizaciones += cambios_nombres
+    normalizaciones: list[str] = []
     if objetivo == "implementacion":
         if not info.get("impl_bloque"):
             return {"ok": False, "error": "no se localizó la implementación; corrige el test"}
@@ -1042,11 +980,14 @@ def aplicar_correccion(
             return {"ok": False, "error": err}
         source, lines, _ = _preparar_imports(ctx, info["impl_archivo"], source, (list(imports) if isinstance(imports, list) else []) + extra, _plan_por_nombre(funciones))
         expected = info["impl_hash"]
+        previo = ctx.read_text(info["impl_archivo"])
         if lines:
             imp = ensure_imports(ctx, info["impl_archivo"], lines)
             if not imp["ok"]:
                 return {"ok": False, "error": f"imports: {imp['error']}"}
         res = replace_block(ctx, info["impl_archivo"], info["impl_bloque"], source, expected_hash=expected)
+        if not res["ok"]:
+            write_file(ctx, info["impl_archivo"], previo, overwrite=True)
         res.update(archivo=info["impl_archivo"], objetivo=etiqueta or "implementacion", test=info.get("test"), normalizaciones=normalizaciones)
         return res
     if objetivo == "test":
@@ -1219,6 +1160,9 @@ def registrar_revision(ctx: ToolContext, acumulado: Any, fn: Any, problemas: Any
 
 
 def register(registry: ToolRegistry) -> None:
+    from braincontext.codetools import ruff_path
+
+    ruff_path()  # ADR 0029: ruff es obligatorio para dev_python; si falta, el dominio no carga
     registry.register("validar_plan", validar_plan)
     registry.register("contexto_funcion", contexto_funcion)
     registry.register("contexto_fallo", contexto_fallo)

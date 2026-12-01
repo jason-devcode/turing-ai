@@ -40,3 +40,4 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0026](0026-revision-desactivada-por-defecto.md) | Revisión del plan desactivada por defecto | Aceptado |
 | [0027](0027-reimplementar-desde-cero.md) | Reimplementar desde cero cuando las correcciones de la implementación no tienen efecto | Aceptado |
 | [0028](0028-formula-en-el-plan.md) | Fórmula en código en el plan cuando una función usa otras | Aceptado |
+| [0029](0029-validacion-con-herramientas-estandar.md) | Validación del código con herramientas estándar (ruff + importación) en lugar de normalizadores a medida | Aceptado |

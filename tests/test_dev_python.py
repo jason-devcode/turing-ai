@@ -252,7 +252,7 @@ class RolesAndNormalizationTest(unittest.TestCase):
 
 
 class InsertarTestNormalizationTest(unittest.TestCase):
-    def test_prompt_paths_imports_and_wrapping_class_are_normalized(self):
+    def test_imports_and_wrapping_class_are_normalized_but_datos_is_rejected(self):
         import importlib.util
 
         from braincontext.codetools import write_file
@@ -262,20 +262,18 @@ class InsertarTestNormalizationTest(unittest.TestCase):
         tools = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tools)
         ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_ins_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def doble(x):\n    return x * 2\n")
+        write_file(ctx, "tests/__init__.py", "")
         write_file(ctx, "tests/test_m.py", "import unittest\n\nfrom pkg.m import doble\n\n\nclass TestM(unittest.TestCase):\n    pass\n")
-        codigo = (
-            "import unittest\nfrom pkg.m import doble\n\n"
-            "class TestDoble(unittest.TestCase):\n"
-            "    def test_doble(self):\n"
-            "        self.assertEqual(datos.fn.doble(2), 4)\n"
-        )
-        res = tools.insertar_test(ctx, "tests/test_m.py", "TestM", "doble", codigo)
+        bien = "import unittest\nfrom pkg.m import doble\n\nclass TestDoble(unittest.TestCase):\n    def test_doble(self):\n        self.assertEqual(doble(2), 4)\n"
+        res = tools.insertar_test(ctx, "tests/test_m.py", "TestM", "doble", bien)
         self.assertTrue(res["ok"], res)
-        self.assertEqual(len(res["normalizaciones"]), 3)
-        text = ctx.read_text("tests/test_m.py")
-        self.assertIn("self.assertEqual(doble(2), 4)", text)
-        self.assertNotIn("datos.fn", text)
-        self.assertEqual(text.count("import unittest"), 1)
+        self.assertEqual(len(res["normalizaciones"]), 2)  # imports y clase envolvente
+        mal = "def test_doble_2(self):\n    self.assertEqual(datos.fn.doble(3), 6)\n"
+        res = tools.insertar_test(ctx, "tests/test_m.py", "TestM", "doble", mal)
+        self.assertFalse(res["ok"])
+
 
 
 def _dev_tools():
@@ -294,6 +292,9 @@ class H010Test(unittest.TestCase):
 
         self.tools = _dev_tools()
         self.ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h010_")))
+        write_file(self.ctx, "pkg/__init__.py", "")
+        write_file(self.ctx, "pkg/m.py", "def a(x):\n    return x * 2\n\n\ndef b(x):\n    return x\n")
+        write_file(self.ctx, "tests/__init__.py", "")
         write_file(self.ctx, "tests/test_m.py", (
             "import unittest\n\nfrom pkg.m import a, b\n\n\nclass TestM(unittest.TestCase):\n"
             "    def test_a1(self):\n        self.assertEqual(a(1), 2)\n\n"
@@ -387,20 +388,19 @@ class H012Test(unittest.TestCase):
     def setUp(self):
         self.tools = _dev_tools()
 
-    def test_datos_paths_and_imports_are_removed(self):
-        codigo = "import datos\nfrom datos.fn import x\ndef test_a(self):\n    self.assertEqual(datos.fn.calcular(2), datos.fn.esperado)\n"
-        fixed, cambios = self.tools.quitar_datos(codigo)
-        self.assertEqual(fixed, "def test_a(self):\n    self.assertEqual(calcular(2), esperado)\n")
-        self.assertEqual(len(cambios), 2)
+    def test_undefined_datos_is_reported_by_ruff(self):
+        """ADR 0029: ya no se reescribe 'datos.'; ruff lo detecta como nombre sin definir."""
+        from braincontext.codetools import validar_python
 
-    def test_datos_defined_by_the_code_is_kept(self):
-        for codigo in (
-            "def resumir(datos):\n    return datos.total\n",
-            "def f():\n    datos = cargar()\n    return datos.total\n",
-            "from modelo import datos\n\ndef f():\n    return datos.total\n",
-        ):
+        _, errores = validar_python("def f():\n    return datos.fn.calcular(2)\n", "pkg/m.py")
+        self.assertEqual([(e["codigo"], e["mensaje"]) for e in errores], [("F821", "Undefined name `datos`")])
+
+    def test_datos_defined_by_the_code_is_valid(self):
+        from braincontext.codetools import validar_python
+
+        for codigo in ("def resumir(datos):\n    return datos.total\n", "def f():\n    datos = {}\n    return datos\n"):
             with self.subTest(codigo=codigo):
-                self.assertEqual(self.tools.quitar_datos(codigo), (codigo, []))
+                self.assertEqual(validar_python(codigo, "pkg/m.py")[1], [])
 
     def test_return_contract_is_required_with_units(self):
         def plan(devuelve, firma="descuento(total: float) -> float"):
@@ -597,7 +597,10 @@ class H015Test(unittest.TestCase):
         from braincontext.tools import ToolContext
 
         ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h015_")))
-        write_file(ctx, "tests/test_p.py", "import unittest\n\n\nclass TestP(unittest.TestCase):\n    pass\n")
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/p.py", "def iva(s, d):\n    return round((s - d) * 0.21, 2)\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_p.py", "import unittest\n\nfrom pkg.p import iva\n\n\nclass TestP(unittest.TestCase):\n    pass\n")
         fn = {"nombre": "iva", "test_archivo": "tests/test_p.py", "test_clase": "TestP",
               "casos": [{"llamada": "iva(100.0, 5.0)", "esperado": 19.95, "formula": "(100.0 - 5.0) * 0.21"}]}
         self.assertTrue(self.tools.tests_desde_ejemplos(ctx, fn)["ok"])
@@ -652,7 +655,7 @@ class H018Test(unittest.TestCase):
         self.assertIn("línea = 3", fixed)  # no es un nombre del plan: no se toca
         self.assertEqual(cambios, ["nombre 'calcular_subtotal_línea' → 'calcular_subtotal_linea'"])
 
-    def test_insertar_test_accepts_accented_function_calls(self):
+    def test_accented_function_calls_are_rejected_with_an_error(self):
         from braincontext.codetools import write_file
         from braincontext.tools import ToolContext
 
@@ -660,8 +663,9 @@ class H018Test(unittest.TestCase):
         write_file(ctx, "tests/test_p.py", "import unittest\n\n\nclass TestP(unittest.TestCase):\n    pass\n")
         codigo = "def test_subtotal(self):\n    self.assertEqual(calcular_subtotal_línea(1.5, 50), 75.0)\n"
         res = self.tools.insertar_test(ctx, "tests/test_p.py", "TestP", "calcular_subtotal_linea", codigo)
-        self.assertTrue(res["ok"], res)
-        self.assertIn("calcular_subtotal_linea(1.5, 50)", ctx.read_text("tests/test_p.py"))
+        self.assertFalse(res["ok"])
+        self.assertIn("calcular_subtotal_linea", res["error"])
+
 
 
 class H019Test(unittest.TestCase):
@@ -980,3 +984,62 @@ class FormulaFlechaTest(unittest.TestCase):
         ]}], [], "")
         self.assertTrue(plan["ok"], plan["errores"])
         self.assertEqual([f["formula"] for f in plan["funciones"]], ["round(p * 1.21, 2)", "con_iva(p * n)"])
+
+
+class ProgresoConObjetivoTest(unittest.TestCase):
+    def test_switching_target_counts_as_progress(self):
+        d = json.loads((REPO / "domains" / "dev_python" / "cells" / "fase_correccion.json").read_text())
+        self.assertIn("corregir.obligado", d["loop"]["progress"])
+
+    def test_fix_reaches_the_test_after_reimplementation(self):
+        """Implementación correcta + test mal: impl, impl, reimplementar y después test, sin atasco previo."""
+        class TestMalo(FakeDevLLM):
+            def complete_json(self, system, user, schema):
+                if "tests unittest de UNA función" in system:
+                    self.calls.append("test")
+                    datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                    esperado = {"doble": "doble(2), 5", "sumar": "sumar(1, 2), 3"}[datos["fn.nombre"]]  # doble: test mal
+                    return json.dumps({"codigo": f"def test_{datos['fn.nombre']}(self):\n    self.assertEqual({esperado})\n"})
+                if "Implementa desde cero" in system:
+                    self.calls.append("reimplementar")
+                    return json.dumps({"codigo": "def doble(x: int) -> int:\n    return x * 2\n", "imports": []})
+                if "Un test falla" in system:
+                    self.calls.append("reparar")
+                    datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                    if datos.get("reparar.obligado") == "test":
+                        return json.dumps({"objetivo": "test", "explicacion": "el test está mal", "codigo": "def test_doble(self):\n    self.assertEqual(doble(2), 4)\n", "imports": []})
+                    return json.dumps({"objetivo": "implementacion", "explicacion": "parche", "codigo": "def doble(x: int) -> int:\n    return x + x\n", "imports": []})
+                return super().complete_json(system, user, schema)
+
+        llm = TestMalo()
+        project = Path(tempfile.mkdtemp(prefix="bc_prog_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        result = Engine(domain, llm=llm).run({"contexto.texto": "Un sistema de cálculos sencillos con reglas de negocio."})
+        self.assertIn("reimplementar", llm.calls)
+        self.assertTrue(result.facts["pruebas.ok"], result.facts.get("pruebas.firma"))
+        self.assertFalse(result.facts["fase_correccion.loop.atasco"])
+
+
+class Peldano4Test(unittest.TestCase):
+    def test_impossible_imports_are_caught_by_the_import_check(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_imp_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def f(x: float) -> float:\n    raise NotImplementedError\n")
+        tools = _dev_tools()
+        res = tools.implementar_funcion(ctx, "pkg/m.py", "f", "def f(x: float) -> float:\n    return round(x, 2)\n", imports=["from math import round"])
+        self.assertFalse(res["ok"])
+        self.assertIn("cannot import name 'round' from 'math'", res["error"])
+        self.assertIn("raise NotImplementedError", ctx.read_text("pkg/m.py"))  # se restauró el fichero
+        self.assertNotIn("from math import round", ctx.read_text("pkg/m.py"))  # también el import añadido
+
+    def test_disappeared_tests_count_as_regression(self):
+        from braincontext.codetools import compare_runs
+
+        before = {"tests": ["t.a", "t.b", "u.c"], "fallos": [{"test": "t.b"}]}
+        after = {"tests": ["t.b", "loader.u"], "fallos": [{"test": "t.b"}, {"test": "loader.u"}]}  # t.a y u.c ya no existen
+        cmp = compare_runs(None, before, after)
+        self.assertEqual(cmp["broken"], ["t.a", "u.c"])
+        self.assertTrue(cmp["regression"])

@@ -369,7 +369,10 @@ def _load_domain_tools(domain_dir: Path, registry: ToolRegistry, c: _Collector) 
     if not callable(register):
         c.add("tools.py", "debe definir register(registry)")
         return
-    register(registry)
+    try:
+        register(registry)
+    except Exception as exc:  # p. ej. una dependencia obligatoria que falta (ADR 0029)
+        c.add("tools.py", f"{type(exc).__name__}: {exc}")
 
 
 def load_domain(domain_dir: str | Path, project_root: str | Path | None = None) -> Domain:

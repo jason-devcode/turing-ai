@@ -104,7 +104,7 @@ Las declara cada célula en `sense` o `act` y las ejecuta el motor. Incluidas (t
 | `make_dirs`, `write_file`, `replace_block`, `insert_block`, `ensure_imports` | `write` | Crear y editar ficheros por bloques, con hash esperado y comprobación de sintaxis |
 | `run_tests` | `exec` | Ejecuta `unittest` en un subproceso y devuelve los fallos con su fichero y bloque |
 
-Las herramientas con efectos devuelven `{"ok": false, "error": ...}` en vez de fallar, para que la red decida qué hacer.
+Las herramientas con efectos devuelven `{"ok": false, "error": ...}` en vez de fallar, para que la red decida qué hacer. Toda edición de código Python se valida con **ruff** (errores de sintaxis y de pyflakes en el bloque editado; los imports no usados se eliminan solos) y comprobando que el módulo se importa; si algo falla, el fichero se restaura y el error de la herramienta estándar se devuelve al LLM.
 
 Un dominio añade las suyas en `tools.py`:
 
@@ -201,7 +201,15 @@ python scripts/comparar_modelos.py --context domains/dev_python/ejemplos/descuen
 
 ## Uso
 
-Requisitos: Python 3.12+, sin dependencias externas. Ollama solo es necesario para dominios con células `llm` (por defecto `qwen2.5:7b`).
+Requisitos: Python 3.12+ y un entorno virtual creado con **virtualenv** con las dependencias de `requirements.txt`. El motor (`braincontext`) no tiene dependencias propias; las herramientas de edición de código (dominio `dev_python`) exigen **ruff**, que valida el código generado ([ADR 0029](docs/adr/0029-validacion-con-herramientas-estandar.md)). Ollama solo es necesario para dominios con células `llm`.
+
+```bash
+python -m virtualenv env
+```
+
+```bash
+env/bin/pip install -r requirements.txt
+```
 
 ```bash
 python -m braincontext domains/config_audit
