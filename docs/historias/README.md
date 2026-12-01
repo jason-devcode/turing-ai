@@ -43,3 +43,4 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H021](H021-empezar-por-una-funcion.md) | Empezar por un sistema de una sola función e ir mejorando poco a poco | En curso |
 | [H022](H022-parches-frente-a-soluciones.md) | Más parches que soluciones: revisar el enfoque | En curso |
 | [H023](H023-validadores-estandar.md) | Validar el código generado con herramientas estándar en lugar de parches | Hecha |
+| [H024](H024-modelos-de-4b.md) | Probar modelos de 4B | Hecha |

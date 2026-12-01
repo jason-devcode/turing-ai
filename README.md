@@ -141,11 +141,13 @@ Cada tarea la hace el modelo más adecuado. Un dominio declara roles de modelo y
 
 ```json
 "model": "qwen2.5-coder:3b",
-"models": { "lenguaje": "qwen2.5:3b", "codigo": "qwen2.5-coder:3b" },
+"models": { "lenguaje": "qwen3:4b", "codigo": "qwen2.5-coder:3b" },
 "max_tokens": { "codigo": 1024 }
 ```
 
-`max_tokens` limita la longitud de respuesta de cada rol, para cortar antes las generaciones desbocadas.
+`max_tokens` limita la longitud de respuesta de cada rol, para cortar antes las generaciones desbocadas. El cliente de Ollama desactiva el razonamiento previo («thinking») de modelos como `qwen3`, que con salida JSON agota los tokens pensando y devuelve el contenido vacío. El razonamiento por pasos ya lo da la red de células.
+
+Los modelos actuales salen de mediciones ([H024](docs/historias/H024-modelos-de-4b.md)).
 
 En `dev_python`, el modelo general (`lenguaje`) entiende el contexto, hace el plan y redacta las reglas de negocio, y el modelo de código (`codigo`) escribe los tests, implementa y corrige. Cualquier rol se puede cambiar desde la CLI con `--role-model rol=modelo`.
 
@@ -159,7 +161,7 @@ Al cargar un dominio se comprueba todo: claves desconocidas, ids duplicados, ari
 
 ## Construir sistemas: dominio `dev_python`
 
-Red que guía a dos modelos pequeños, `qwen2.5:3b` para el lenguaje y `qwen2.5-coder:3b` para el código, para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
+Red que guía a dos modelos pequeños, `qwen3:4b` para el lenguaje y `qwen2.5-coder:3b` para el código, para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
 
 ```text
 contexto ─► plan (loop hasta válido; revisión opcional) ─► estructura con stubs ─► tests primero (foreach función)

@@ -5,7 +5,7 @@
   "project_root": "../../workspace/proyecto",
   "model": "qwen2.5-coder:3b",
   "models": {
-    "lenguaje": "qwen2.5:3b",
+    "lenguaje": "qwen3:4b",
     "codigo": "qwen2.5-coder:3b"
   },
   "max_tokens": {

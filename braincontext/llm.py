@@ -30,6 +30,9 @@ class OllamaClient:
     seed: int | None = 42
     timeout_sec: int = 300
     max_tokens: int = 2048  # corta generaciones desbocadas (frecuentes en modelos pequeños con salida JSON)
+    # Modo de razonamiento previo de modelos como qwen3: con salida JSON y num_predict limitado
+    # agota los tokens pensando y devuelve el contenido vacío. La red ya da el razonamiento por pasos.
+    think: bool = False
 
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
         options: dict[str, Any] = {"temperature": self.temperature, "num_predict": self.max_tokens}
@@ -39,6 +42,7 @@ class OllamaClient:
             "model": self.model,
             "stream": False,
             "format": schema,  # salida estructurada de Ollama
+            "think": self.think,
             "options": options,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }

@@ -109,3 +109,29 @@ class LlmCellTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OllamaBodyTest(unittest.TestCase):
+    def test_request_disables_thinking_by_default(self):
+        from unittest import mock
+        from braincontext.llm import OllamaClient
+
+        sent = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"message": {"content": "{}"}}).encode()
+
+        def fake_urlopen(req, timeout=None):
+            sent.update(json.loads(req.data))
+            return Resp()
+
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            OllamaClient(model="qwen3:4b").complete_json("s", "u", {"type": "object"})
+        self.assertIs(sent["think"], False)
