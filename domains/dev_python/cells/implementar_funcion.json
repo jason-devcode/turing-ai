@@ -1,0 +1,8 @@
+{
+  "id": "implementar_funcion",
+  "description": "Reintenta la implementación de una función hasta que sea válida (máx. 3).",
+  "writes": { "implementar.resultado": "null" },
+  "loop": { "body": "implementar", "until": "get('implementar.resultado.ok', false)", "max_iter": 3, "progress": "get('implementar.resultado.error')", "patience": 1 },
+  "conclusion": "Implementación de {fn.nombre}: {'aplicada' if get('implementar.resultado.ok', false) else 'NO aplicada: ' + str(get('implementar.resultado.error'))}",
+  "edges": [ { "when": "get('implementar.resultado.ok', false)", "next": "contar_impl" } ]
+}

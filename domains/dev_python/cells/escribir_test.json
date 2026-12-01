@@ -1,0 +1,52 @@
+{
+  "id": "escribir_test",
+  "description": "El LLM escribe los métodos de test de una función; insertar_test los valida y los inserta en la clase.",
+  "llm": {
+    "instructions": [
+      "Escribe los tests unittest de UNA función, como métodos de la clase datos.fn.test_clase (reciben self).",
+      "La función que pruebas ya está importada en el fichero de tests. Llámala directamente por su nombre (el valor de fn.nombre), por ejemplo calcular_total(10, 2). Nunca escribas datos.fn... en el código: 'datos' solo describe la información que recibes.",
+      "fn.devuelve es el contrato: qué devuelve la función y en qué unidades. Los resultados esperados de tus tests deben respetarlo exactamente.",
+      "Escribe como máximo 3 métodos de test: cubre los ejemplos de datos.fn.ejemplos y, si cabe, un caso límite de la descripción. Si la descripción dice que lanza una excepción, compruébala con self.assertRaises.",
+      "Usa self.assertEqual, self.assertTrue, self.assertFalse, self.assertAlmostEqual (para decimales) o self.assertRaises.",
+      "datos.plan.reglas son las reglas de negocio del sistema: los resultados esperados deben respetarlas.",
+      "Si datos.escribir_test.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
+    ],
+    "inputs": [
+      "fn.nombre",
+      "fn.firma",
+      "fn.descripcion",
+      "fn.devuelve",
+      "fn.ejemplos",
+      "fn.test_clase",
+      "plan.reglas",
+      "escribir_test.resultado.error"
+    ],
+    "rules": [
+      "como máximo 3 métodos de test",
+      "solo métodos def test_...(self): sin clase, sin imports y sin setUp",
+      "los nombres de los métodos empiezan por test_ seguido del nombre de la función",
+      "la función se llama directamente por su nombre: nombre(...), nunca datos.fn.nombre(...)",
+      "cada método llama a la función y comprueba el resultado con self.assert...",
+      "el código debe compilar"
+    ],
+    "output": {
+      "codigo": {
+        "type": "string",
+        "description": "métodos de test en Python"
+      }
+    },
+    "role": "codigo"
+  },
+  "act": [
+    {
+      "tool": "insertar_test",
+      "args": {
+        "archivo": "{fn.test_archivo}",
+        "clase": "{fn.test_clase}",
+        "funcion": "{fn.nombre}",
+        "codigo": "{escribir_test.codigo}"
+      },
+      "as": "escribir_test.resultado"
+    }
+  ]
+}

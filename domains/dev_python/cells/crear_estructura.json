@@ -1,0 +1,8 @@
+{
+  "id": "crear_estructura",
+  "description": "Crea el paquete, los módulos con stubs (anclajes) y los ficheros de test. Determinista; no sobrescribe.",
+  "act": [
+    { "tool": "crear_estructura", "args": { "plan": "{plan}", "contexto": "{contexto.texto}" }, "as": "estructura" }
+  ],
+  "conclusion": "{('Estructura creada: ' + str(len(estructura.creados)) + ' ficheros en ' + estructura.raiz) if estructura.ok else 'No se creó la estructura: ' + str(estructura.error)}"
+}

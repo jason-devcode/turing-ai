@@ -12,4 +12,7 @@ Cada PRD describe **qué** se quiere conseguir y **por qué**: problema, objetiv
 
 | Nº | Título | Estado |
 |----|--------|--------|
-| [0001](0001-red-de-celulas-deterministas.md) | Red de células contextuales deterministas | Aprobado |
+| [0001](0001-red-de-celulas-deterministas.md) | Red de células contextuales deterministas | Implementado |
+| [0002](0002-constructor-de-sistemas-con-llms-pequenos.md) | Constructor de sistemas con LLMs pequeños | Aprobado |
+
+Los requisitos de los que nacen los PRDs, tal como se dictaron, están en [`docs/historias/`](../historias/README.md).

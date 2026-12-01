@@ -1,7 +1,8 @@
-"""Motor de ejecución de la red de células (ADR 0002, 0003, 0004).
+"""Motor de ejecución de la red de células (ADR 0002, 0003, 0004, 0006, 0008, 0009).
 
-Cada célula se ejecuta en este orden: sense -> llm -> checks -> writes -> conclusion -> edges -> summary.
-Las decisiones (checks, condiciones de aristas, terminación) las toma siempre el motor.
+Cada célula se ejecuta en este orden:
+    sense -> llm -> checks -> writes -> act -> foreach -> loop -> conclusion -> edges -> summary
+Las decisiones (checks, condiciones, iteración, terminación) las toma siempre el motor.
 """
 
 from __future__ import annotations
@@ -12,15 +13,18 @@ from typing import Any
 
 from .expr import ExprError, MissingFact, evaluate, format_value, render_template, render_value
 from .llm import LlmCache, LLMClient, interpret
-from .spec import CellSpec, Domain
+from .spec import CellSpec, Domain, SenseSpec
 from .tools import ToolContext, ToolError
+
+_NO_VALUE = object()
 
 
 @dataclass
 class EngineConfig:
-    max_fires: int = 64
-    max_depth: int = 16
+    max_fires: int = 2000
+    max_depth: int = 32
     live_trace: bool = False
+    trace_value_chars: int = 160
 
 
 @dataclass
@@ -58,9 +62,11 @@ class Engine:
         llm: LLMClient | None = None,
         cache: LlmCache | None = None,
         config: EngineConfig | None = None,
+        llms: dict[str, LLMClient] | None = None,
     ) -> None:
         self.domain = domain
         self.llm = llm
+        self.llms = dict(llms or {})  # rol -> cliente (ADR 0013); sin rol se usa self.llm
         self.cache = cache or LlmCache(None)
         self.config = config or EngineConfig()
         self.ctx = ToolContext(domain.project_root)
@@ -68,35 +74,60 @@ class Engine:
     # --- API ---------------------------------------------------------------
 
     def run(self, facts: dict[str, Any] | None = None, entry: str | None = None) -> RunResult:
-        self._facts: dict[str, Any] = {**self.domain.facts, **(facts or {})}
+        self._facts: dict[str, Any] = {}
         self._conclusions: list[Conclusion] = []
         self._fired: list[str] = []
         self._trace: list[dict[str, Any]] = []
         self._errors: list[str] = []
+        self._scopes: list[set[str]] = [set()]  # ADR 0006: una célula se dispara una vez por ámbito
+        self._active: list[str] = []  # pila de células en ejecución (evita ciclos)
+        for key, value in {**self.domain.facts, **(facts or {})}.items():
+            self._store(key, value)
         self._fire(entry or self.domain.entry, depth=0, parent=None)
         return RunResult(dict(self._facts), list(self._conclusions), list(self._fired), list(self._trace), list(self._errors))
 
-    # --- Internos ------------------------------------------------------------
+    # --- Estado ----------------------------------------------------------------
+
+    def _store(self, key: str, value: Any) -> None:
+        """Guarda un fact; los objetos se aplanan en clave.campo (ADR 0009)."""
+        prefix = key + "."
+        for existing in [k for k in self._facts if k.startswith(prefix)]:
+            del self._facts[existing]
+        self._facts[key] = value
+        if isinstance(value, dict):
+            for k, v in value.items():
+                if isinstance(k, str):
+                    self._store(f"{key}.{k}", v)
+
+    def _set(self, cell: str, depth: int, key: str, value: Any, origin: str) -> None:
+        self._store(key, value)
+        self._event(cell, "fact", depth, key=key, value=value, origin=origin)
+
+    # --- Traza -------------------------------------------------------------------
 
     def _event(self, cell: str, kind: str, depth: int, **data: Any) -> None:
-        event = {"cell": cell, "kind": kind, **data}
-        self._trace.append(event)
+        self._trace.append({"cell": cell, "kind": kind, **data})
         if self.config.live_trace:
-            indent = "  " * depth
-            detail = " ".join(f"{k}={format_value(v) if not isinstance(v, str) else v}" for k, v in data.items())
-            print(f"{indent}[{cell}] {kind} {detail}".rstrip(), flush=True)
+            limit = self.config.trace_value_chars
+            parts = []
+            for k, v in data.items():
+                text = v if isinstance(v, str) else format_value(v)
+                text = text.replace("\n", "⏎")
+                parts.append(f"{k}={text[:limit] + '…' if len(text) > limit else text}")
+            print(f"{'  ' * depth}[{cell}] {kind} {' '.join(parts)}".rstrip(), flush=True)
 
     def _error(self, cell: str, depth: int, msg: str) -> None:
         self._errors.append(f"{cell}: {msg}")
         self._event(cell, "error", depth, message=msg)
 
-    def _set(self, cell: str, depth: int, key: str, value: Any, origin: str) -> None:
-        self._facts[key] = value
-        self._event(cell, "fact", depth, key=key, value=value, origin=origin)
+    # --- Disparo ---------------------------------------------------------------
 
     def _fire(self, cell_id: str, depth: int, parent: str | None) -> None:
-        if cell_id in self._fired:
-            self._event(cell_id, "skip", depth, reason="ya disparada en esta ejecución", parent=parent)
+        if cell_id in self._active:
+            self._event(cell_id, "skip", depth, reason="ciclo: la célula ya está en ejecución", parent=parent)
+            return
+        if cell_id in self._scopes[-1]:
+            self._event(cell_id, "skip", depth, reason="ya disparada en este ámbito", parent=parent)
             return
         if depth > self.config.max_depth:
             self._error(cell_id, depth, f"profundidad máxima ({self.config.max_depth}) superada")
@@ -106,44 +137,67 @@ class Engine:
             return
 
         cell = self.domain.cells[cell_id]
+        self._scopes[-1].add(cell_id)
         self._fired.append(cell_id)
+        self._active.append(cell_id)
         self._event(cell_id, "fire", depth, parent=parent)
+        try:
+            self._tool_calls(cell, depth, cell.sense, "sense")
+            self._interpret(cell, depth)
+            self._checks(cell, depth)
+            self._writes(cell, depth)
+            self._tool_calls(cell, depth, cell.act, "act")
+            self._foreach(cell, depth)
+            self._loop(cell, depth)
+            self._emit(cell, depth, cell.conclusion, "conclusion")
+            self._edges(cell, depth)
+            self._emit(cell, depth, cell.summary, "summary")
+        finally:
+            self._active.pop()
 
-        self._sense(cell, depth)
-        self._interpret(cell, depth)
-        self._checks(cell, depth)
-        self._writes(cell, depth)
-        self._emit(cell, depth, cell.conclusion, "conclusion")
-        self._edges(cell, depth)
-        self._emit(cell, depth, cell.summary, "summary")
+    def _in_new_scope(self, body: str, depth: int, parent: str) -> None:
+        self._scopes.append(set())
+        try:
+            self._fire(body, depth + 1, parent=parent)
+        finally:
+            self._scopes.pop()
 
-    def _sense(self, cell: CellSpec, depth: int) -> None:
-        for s in cell.sense:
+    # --- Capas ---------------------------------------------------------------
+
+    def _tool_calls(self, cell: CellSpec, depth: int, calls: list[SenseSpec], section: str) -> None:
+        for s in calls:
+            if s.when is not None and not self._condition(cell, depth, s.when, f"{section} {s.tool}"):
+                self._event(cell.id, "skip", depth, tool=s.tool, reason=f"when: {s.when}")
+                continue
             try:
                 args = render_value(s.args, self._facts)
                 value = self.domain.tools.call(s.tool, self.ctx, args)
             except (ToolError, ExprError) as exc:
-                self._error(cell.id, depth, f"sense {s.tool}: {exc}")
+                self._error(cell.id, depth, f"{section} {s.tool}: {exc}")
                 value = None
-            self._set(cell.id, depth, s.as_key, value, f"sense:{s.tool}")
+            self._set(cell.id, depth, s.as_key, value, f"{section}:{s.tool}")
 
     def _interpret(self, cell: CellSpec, depth: int) -> None:
         if cell.llm is None:
             return
         keys = [f"{cell.id}.{prop}" for prop in cell.llm.output]
-        if self.llm is None:
+        client = self.llms.get(cell.llm.role) if cell.llm.role else None
+        client = client or self.llm
+        if client is None:
             self._error(cell.id, depth, "la célula requiere LLM y el motor no tiene cliente configurado")
             for key in keys:
                 self._set(cell.id, depth, key, None, "llm:sin_cliente")
             return
-        result = interpret(cell.id, cell.llm, self._facts, self.llm, self.cache)
-        self._event(cell.id, "llm", depth, source=result.source, attempts=result.attempts)
+        result = interpret(cell.id, cell.llm, self._facts, client, self.cache)
+        self._event(cell.id, "llm", depth, source=result.source, attempts=result.attempts, model=client.model, role=cell.llm.role)
         if result.output is None:
             self._error(cell.id, depth, f"respuesta LLM inválida tras {result.attempts} intentos: {result.errors}")
             self._set(cell.id, depth, f"{cell.id}.llm_error", result.errors, "llm")
             for key in keys:
                 self._set(cell.id, depth, key, None, "llm:error")
             return
+        if f"{cell.id}.llm_error" in self._facts:
+            self._store(f"{cell.id}.llm_error", None)
         for prop in cell.llm.output:
             self._set(cell.id, depth, f"{cell.id}.{prop}", result.output[prop], f"llm:{result.source}")
 
@@ -166,8 +220,8 @@ class Engine:
                 if self._condition(cell, depth, term.when, f"score {check.id}"):
                     score += term.weight
             score = round(score, 6)
-            self._set(cell.id, depth, f"{check.as_key}.score", score, "heuristic")
             self._set(cell.id, depth, check.as_key, score >= (check.threshold or 0), f"heuristic>={check.threshold}")
+            self._set(cell.id, depth, f"{check.as_key}.score", score, "heuristic")
 
     def _writes(self, cell: CellSpec, depth: int) -> None:
         for key, source in cell.writes.items():
@@ -180,6 +234,60 @@ class Engine:
                 self._error(cell.id, depth, f"writes {key}: {exc}")
                 value = None
             self._set(cell.id, depth, key, value, f"write:{source}")
+
+    def _foreach(self, cell: CellSpec, depth: int) -> None:
+        spec = cell.foreach
+        if spec is None:
+            return
+        try:
+            items = evaluate(spec.in_expr, self._facts)
+        except ExprError as exc:  # incluye MissingFact
+            self._error(cell.id, depth, f"foreach.in: {exc}")
+            items = []
+        if not isinstance(items, list):
+            self._error(cell.id, depth, f"foreach.in debe dar una lista; dio {type(items).__name__}")
+            items = []
+        if len(items) > spec.max_items:
+            self._error(cell.id, depth, f"foreach: {len(items)} elementos, se procesan los primeros {spec.max_items}")
+            items = items[: spec.max_items]
+        for index, item in enumerate(items):
+            self._set(cell.id, depth, spec.as_key, item, "foreach")
+            self._store(f"{spec.as_key}.index", index)
+            self._in_new_scope(spec.body, depth, cell.id)
+        self._set(cell.id, depth, f"{cell.id}.foreach", {"total": len(items)}, "foreach")
+
+    def _loop(self, cell: CellSpec, depth: int) -> None:
+        spec = cell.loop
+        if spec is None:
+            return
+        last: Any = _NO_VALUE
+        unchanged = 0
+        finished = stuck = False
+        iteration = 0
+        for iteration in range(1, spec.max_iter + 1):
+            self._set(cell.id, depth, f"{cell.id}.iter", iteration, "loop")
+            self._in_new_scope(spec.body, depth, cell.id)
+            if self._condition(cell, depth, spec.until, "loop.until"):
+                finished = True
+                break
+            if spec.progress is not None:
+                try:
+                    value = evaluate(spec.progress, self._facts)
+                except ExprError:
+                    value = None
+                unchanged = unchanged + 1 if (last is not _NO_VALUE and value == last) else 0
+                last = value
+                if unchanged >= spec.patience:
+                    stuck = True
+                    self._event(cell.id, "stuck", depth, iteration=iteration, progress=value)
+                    break
+        result = {
+            "iteraciones": iteration,
+            "terminado": finished,
+            "atasco": stuck,
+            "agotado": not finished and not stuck,
+        }
+        self._set(cell.id, depth, f"{cell.id}.loop", result, "loop")
 
     def _emit(self, cell: CellSpec, depth: int, template: str | None, kind: str) -> None:
         if template is None:
@@ -219,4 +327,4 @@ class Engine:
 
 
 def dumps_result(result: RunResult) -> str:
-    return json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
+    return json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str)

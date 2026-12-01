@@ -1,0 +1,16 @@
+{
+  "id": "verificacion_final",
+  "description": "Verifica el último cambio del ciclo (que no se llegó a comprobar) y lo revierte si causó una regresión.",
+  "sense": [
+    { "tool": "run_tests", "as": "pruebas" },
+    { "tool": "compare_runs", "args": { "before": "{pruebas_previas}", "after": "{pruebas}" }, "as": "comparacion" }
+  ],
+  "checks": [
+    { "id": "regresion", "expr": "get('comparacion.regression', false) and get('cambio.ok', false)" }
+  ],
+  "act": [
+    { "tool": "replace_block", "args": { "file_path": "{cambio.archivo}", "block": "{cambio.new_path}", "content": "{cambio.previous_content}" }, "as": "reversion", "when": "verificacion_final.regresion" },
+    { "tool": "run_tests", "as": "pruebas", "when": "verificacion_final.regresion" }
+  ],
+  "conclusion": "Verificación final: {pruebas.pasan}/{pruebas.total} tests pasan{' (se revirtió el último cambio por regresión)' if verificacion_final.regresion else ''}."
+}

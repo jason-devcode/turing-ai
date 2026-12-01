@@ -1,0 +1,8 @@
+{
+  "id": "tras_revertir",
+  "description": "Recuerda la corrección descartada para que el LLM no la repita.",
+  "writes": {
+    "correccion.descartados": "correccion.descartados + [cambio.objetivo + ' en ' + cambio.new_path + ' rompió ' + str(comparacion.broken)]",
+    "cambio": "null"
+  }
+}

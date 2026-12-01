@@ -42,24 +42,33 @@ class ToolContext:
 ToolFn = Callable[..., Any]
 
 
+EFFECTS = (None, "write", "exec")
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
     fn: ToolFn
     description: str
+    effect: str | None = None  # None (solo lectura) | "write" | "exec"  (ADR 0008)
 
 
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
 
-    def register(self, name: str, fn: ToolFn, description: str = "") -> None:
+    def register(self, name: str, fn: ToolFn, description: str = "", effect: str | None = None) -> None:
         if name in self._tools:
             raise ValueError(f"herramienta duplicada: {name}")
-        self._tools[name] = Tool(name, fn, description or (inspect.getdoc(fn) or "").split("\n")[0])
+        if effect not in EFFECTS:
+            raise ValueError(f"efecto desconocido '{effect}' para {name}; usa {EFFECTS}")
+        self._tools[name] = Tool(name, fn, description or (inspect.getdoc(fn) or "").split("\n")[0], effect)
 
     def __contains__(self, name: str) -> bool:
         return name in self._tools
+
+    def effect_of(self, name: str) -> str | None:
+        return self._tools[name].effect
 
     def names(self) -> list[str]:
         return sorted(self._tools)
@@ -198,4 +207,7 @@ def builtin_registry() -> ToolRegistry:
     registry.register("list_symbols", list_symbols)
     registry.register("search_text", search_text)
     registry.register("file_exists", file_exists)
+    from .codetools import register_code_tools  # import tardío: codetools depende de este módulo
+
+    register_code_tools(registry)
     return registry

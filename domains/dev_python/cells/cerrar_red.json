@@ -1,0 +1,15 @@
+{
+  "id": "cerrar_red",
+  "description": "Escribe domain.json y la raíz de la red generada, la valida con load_domain y la ejecuta con los ejemplos.",
+  "act": [
+    {
+      "tool": "cerrar_red",
+      "args": {
+        "paquete": "{plan.paquete}",
+        "descripcion": "{plan.descripcion}"
+      },
+      "as": "red"
+    }
+  ],
+  "conclusion": "{('Red de negocio en ' + red.ruta) if red.ok else 'Red de negocio con errores: ' + str(red.error)}\n{get('red.informe', '')}"
+}

@@ -17,3 +17,15 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0003](0003-estado-como-pizarra-de-facts.md) | Estado como pizarra de facts | Aceptado |
 | [0004](0004-celulas-declarativas-y-dominios.md) | Células declarativas y dominios como paquetes | Aceptado |
 | [0005](0005-llm-con-salida-por-esquema-y-cache.md) | LLM con salida por esquema, validación y caché | Aceptado |
+| [0006](0006-iteracion-loop-y-foreach.md) | Iteración: `loop` y `foreach` con ámbitos y detección de atasco | Aceptado |
+| [0007](0007-bloques-anclados.md) | Bloques anclados para leer y editar ficheros | Aceptado |
+| [0008](0008-acciones-con-efectos-y-permisos.md) | Acciones con efectos, permisos del dominio y ejecución de tests | Aceptado |
+| [0009](0009-contexto-minimo-y-retroalimentado.md) | Contexto mínimo y retroalimentado para el LLM | Aceptado |
+| [0010](0010-construccion-guiada-por-tests.md) | Construcción guiada por tests | Aceptado |
+| [0011](0011-generacion-de-redes-de-celulas.md) | Generación de redes de células por el propio sistema | Aceptado |
+| [0012](0012-retroalimentacion-del-ciclo-de-correccion.md) | Retroalimentación del ciclo de corrección (línea exacta, sin efecto, rotación) | Aceptado |
+| [0013](0013-modelos-por-rol.md) | Modelos por rol (general para lenguaje, de código para código) | Aceptado |
+| [0014](0014-normalizacion-determinista-antes-que-reintento.md) | Normalización determinista antes que reintento | Aceptado |
+| [0015](0015-acotar-salidas-y-priorizar-correcciones.md) | Acotar salidas de modelos pequeños y priorizar correcciones por impacto | Aceptado |
+| [0016](0016-atasco-por-grupos-sin-intentar.md) | El progreso de un bucle con rotación incluye lo que queda por intentar | Aceptado |
+| [0017](0017-contrato-de-retorno-en-el-plan.md) | Contrato de retorno explícito en el plan (qué devuelve y en qué unidades) | Aceptado |

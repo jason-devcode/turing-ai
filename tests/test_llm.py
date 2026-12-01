@@ -63,6 +63,20 @@ class LlmCellTest(unittest.TestCase):
         self.assertIn("no está en", client.calls[2])
         self.assertEqual(result.fired, ["clasifica", "rama_b"])
 
+    def test_transport_errors_count_as_failed_attempts(self):
+        class Flaky(FakeClient):
+            def complete_json(self, system, user, schema):
+                self.calls.append(user)
+                if len(self.calls) == 1:
+                    raise TimeoutError("timed out")
+                return self.responses.pop(0)
+
+        client = Flaky(json.dumps({"intencion": "a", "urgente": False}))
+        result = Engine(self.domain, llm=client).run()
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("fallo de comunicación", client.calls[1])
+        self.assertEqual(result.fired, ["clasifica", "rama_a"])
+
     def test_exhausted_retries_leave_null_facts(self):
         client = FakeClient("x", "x", "x")
         result = Engine(self.domain, llm=client).run()

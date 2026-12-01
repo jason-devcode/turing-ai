@@ -28,10 +28,11 @@ class OllamaClient:
     url: str = "http://localhost:11434/api/chat"
     temperature: float = 0.0
     seed: int | None = 42
-    timeout_sec: int = 120
+    timeout_sec: int = 300
+    max_tokens: int = 2048  # corta generaciones desbocadas (frecuentes en modelos pequeños con salida JSON)
 
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
-        options: dict[str, Any] = {"temperature": self.temperature}
+        options: dict[str, Any] = {"temperature": self.temperature, "num_predict": self.max_tokens}
         if self.seed is not None:
             options["seed"] = self.seed
         body = {
@@ -50,9 +51,13 @@ class OllamaClient:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"no se pudo conectar con Ollama en {self.url}: {exc}") from exc
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            raise LLMTransportError(f"Ollama ({self.url}): {exc}") from exc
         return str(data.get("message", {}).get("content", ""))
+
+
+class LLMTransportError(RuntimeError):
+    """Fallo de comunicación con el LLM (timeout, conexión). Cuenta como intento fallido, no tumba la red."""
 
 
 class LlmCache:
@@ -87,9 +92,38 @@ class LlmCache:
         os.replace(tmp, self.path)
 
 
+def _complete_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """Los objetos anidados exigen todas sus propiedades salvo que digan lo contrario."""
+    out = dict(schema)
+    if "properties" in out:
+        out["properties"] = {k: _complete_schema(v) for k, v in out["properties"].items()}
+        out.setdefault("required", list(out["properties"]))
+        out.setdefault("type", "object")
+    if "items" in out:
+        out["items"] = _complete_schema(out["items"])
+    return out
+
+
 def build_schema(output: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-    props = {k: dict(v) for k, v in output.items()}
+    props = {k: _complete_schema(v) for k, v in output.items()}
     return {"type": "object", "properties": props, "required": list(output), "additionalProperties": False}
+
+
+def collect_inputs(keys: list[str], facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Facts que ve el LLM. `prefijo.*` incluye el objeto `prefijo` o, si no existe, sus claves hijas (ADR 0009)."""
+    inputs: dict[str, Any] = {}
+    for key in keys:
+        if key.endswith(".*"):
+            prefix = key[:-2]
+            if isinstance(facts.get(prefix), dict):
+                inputs[prefix] = facts[prefix]
+                continue
+            for k in sorted(facts):
+                if k.startswith(prefix + ".") and not isinstance(facts[k], dict):
+                    inputs[k] = facts[k]
+        else:
+            inputs[key] = facts.get(key)
+    return inputs
 
 
 _TYPE_CHECKS = {
@@ -119,9 +153,14 @@ def validate(value: Any, schema: Mapping[str, Any], path: str = "$") -> list[str
             errors.append(f"{path}: {value} < mínimo {schema['minimum']}")
         if "maximum" in schema and value > schema["maximum"]:
             errors.append(f"{path}: {value} > máximo {schema['maximum']}")
-    if isinstance(value, list) and "items" in schema:
-        for i, item in enumerate(value):
-            errors.extend(validate(item, schema["items"], f"{path}[{i}]"))
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{path}: {len(value)} elementos < mínimo {schema['minItems']}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{path}: {len(value)} elementos > máximo {schema['maxItems']}")
+        if "items" in schema:
+            for i, item in enumerate(value):
+                errors.extend(validate(item, schema["items"], f"{path}[{i}]"))
     if isinstance(value, dict) and "properties" in schema:
         for key in schema.get("required", []):
             if key not in value:
@@ -149,12 +188,13 @@ def interpret(
     client: LLMClient,
     cache: LlmCache,
 ) -> Interpretation:
-    inputs = {key: facts.get(key) for key in spec.inputs}
+    inputs = collect_inputs(spec.inputs, facts)
     schema = build_schema(spec.output)
     key_material = json.dumps(
-        {"model": client.model, "instructions": spec.instructions, "schema": schema, "inputs": inputs},
+        {"model": client.model, "instructions": spec.instructions, "rules": spec.rules, "schema": schema, "inputs": inputs},
         ensure_ascii=False,
         sort_keys=True,
+        default=str,
     )
     cache_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
 
@@ -167,14 +207,19 @@ def interpret(
         "Tu única tarea es la indicada en INSTRUCCIONES, usando solo los DATOS recibidos.\n"
         "Responde únicamente con un objeto JSON que cumpla exactamente el esquema pedido.\n\n"
         f"INSTRUCCIONES:\n{spec.instructions}\n\n"
-        f"ESQUEMA DE SALIDA:\n{json.dumps(schema, ensure_ascii=False)}"
+        + ("TU RESPUESTA SE VALIDARÁ CON ESTAS REGLAS:\n" + "\n".join(f"- {r}" for r in spec.rules) + "\n\n" if spec.rules else "")
+        + f"ESQUEMA DE SALIDA:\n{json.dumps(schema, ensure_ascii=False)}"
     )
     errors: list[str] = []
     for attempt in range(1, spec.max_retries + 2):
-        user = json.dumps({"datos": inputs}, ensure_ascii=False, indent=2)
+        user = json.dumps({"datos": inputs}, ensure_ascii=False, indent=2, default=str)
         if errors:
             user += "\n\nTu respuesta anterior no era válida:\n" + "\n".join(errors)
-        raw = client.complete_json(system, user, schema)
+        try:
+            raw = client.complete_json(system, user, schema)
+        except (LLMTransportError, TimeoutError, ConnectionError) as exc:
+            errors = [f"$: fallo de comunicación con el LLM: {exc}"]
+            continue
         try:
             value = json.loads(raw)
         except json.JSONDecodeError:

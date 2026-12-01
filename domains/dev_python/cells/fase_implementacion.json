@@ -1,0 +1,7 @@
+{
+  "id": "fase_implementacion",
+  "description": "Implementa cada función sustituyendo solo su stub.",
+  "writes": { "impl.hechas": "0" },
+  "foreach": { "in": "plan.funciones", "as": "fn", "body": "implementar_funcion" },
+  "conclusion": "Implementadas {impl.hechas} de {len(plan.funciones)} funciones."
+}

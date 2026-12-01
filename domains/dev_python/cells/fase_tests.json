@@ -1,0 +1,7 @@
+{
+  "id": "fase_tests",
+  "description": "Tests primero: escribe los tests de cada función antes de implementarla.",
+  "writes": { "tests.escritos": "0" },
+  "foreach": { "in": "plan.funciones", "as": "fn", "body": "test_funcion" },
+  "conclusion": "Tests escritos para {tests.escritos} de {len(plan.funciones)} funciones."
+}

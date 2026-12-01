@@ -1,0 +1,77 @@
+{
+  "id": "celula_regla",
+  "description": "El LLM propone solo los datos, la condición y los textos de una regla; construir_celula_regla monta y valida la célula.",
+  "llm": {
+    "instructions": [
+      "Convierte UNA regla de negocio en una condición evaluable por BrainContext.",
+      "hechos: los datos que necesita la regla, cada uno con clave entidad.atributo en snake_case (por ejemplo pedido.total), tipo (number, string o boolean) y un ejemplo realista.",
+      "condicion: expresión que da true si la regla se cumple. Usa solo las claves de hechos, números, textos entre comillas simples, comparaciones (== != < <= > >=), and, or, not, in y + - * /.",
+      "si_cumple y si_incumple: frases cortas para el usuario, sin llaves.",
+      "Si datos.celula_regla.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
+    ],
+    "inputs": [
+      "regla.id",
+      "regla.descripcion",
+      "plan.descripcion",
+      "celula_regla.resultado.error"
+    ],
+    "rules": [
+      "las claves de hechos tienen el formato entidad.atributo en snake_case",
+      "la condición usa solo claves declaradas en hechos y da true o false con los ejemplos",
+      "si_cumple y si_incumple no contienen llaves"
+    ],
+    "output": {
+      "hechos": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "clave": {
+              "type": "string"
+            },
+            "tipo": {
+              "enum": [
+                "number",
+                "string",
+                "boolean"
+              ]
+            },
+            "ejemplo": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ]
+            }
+          }
+        }
+      },
+      "condicion": {
+        "type": "string"
+      },
+      "si_cumple": {
+        "type": "string"
+      },
+      "si_incumple": {
+        "type": "string"
+      }
+    },
+    "role": "lenguaje"
+  },
+  "act": [
+    {
+      "tool": "construir_celula_regla",
+      "args": {
+        "regla_id": "{regla.id}",
+        "descripcion": "{regla.descripcion}",
+        "hechos": "{celula_regla.hechos}",
+        "condicion": "{celula_regla.condicion}",
+        "si_cumple": "{celula_regla.si_cumple}",
+        "si_incumple": "{celula_regla.si_incumple}"
+      },
+      "as": "celula_regla.resultado"
+    }
+  ]
+}

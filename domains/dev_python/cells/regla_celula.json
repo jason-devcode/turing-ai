@@ -1,0 +1,7 @@
+{
+  "id": "regla_celula",
+  "description": "Reintenta la célula de una regla hasta que sea válida (máx. 3).",
+  "writes": { "celula_regla.resultado": "null" },
+  "loop": { "body": "celula_regla", "until": "get('celula_regla.resultado.ok', false)", "max_iter": 3, "progress": "get('celula_regla.resultado.error')", "patience": 1 },
+  "conclusion": "Regla {regla.id}: {('célula creada (con los ejemplos se cumple: ' + str(celula_regla.resultado.resultado_ejemplo) + ')') if get('celula_regla.resultado.ok', false) else 'NO creada: ' + str(get('celula_regla.resultado.error'))}"
+}

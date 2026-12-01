@@ -1,0 +1,19 @@
+{
+  "name": "dev_python",
+  "description": "Construye un proyecto Python a partir de un contexto: plan, estructura, tests primero, implementación por bloques, corrección sin regresiones y red de negocio propia.",
+  "entry": "inicio",
+  "project_root": "../../workspace/proyecto",
+  "model": "qwen2.5-coder:3b",
+  "models": {
+    "lenguaje": "qwen2.5:3b",
+    "codigo": "qwen2.5-coder:3b"
+  },
+  "max_tokens": {
+    "codigo": 1024
+  },
+  "permissions": {
+    "write": true,
+    "exec": true
+  },
+  "facts": {}
+}

@@ -6,6 +6,10 @@ Cada **dominio de negocio** es una red completa de células definida por configu
 
 La idea central es **el LLM propone, el motor decide**: todo lo que se puede decidir con reglas (rutas, comprobaciones, heurísticas, cuándo terminar) lo decide el motor de forma determinista. El LLM (local, vía **Ollama**) solo interviene donde hace falta interpretar algo ambiguo, como texto libre o intención, y siempre con una salida cerrada, validada y cacheada.
 
+### Para qué: guiar a LLMs pequeños
+
+Los modelos locales pequeños (como `qwen2.5-coder:3b`) manejan poco contexto y se enredan en tareas largas. BrainContext es una **red de reglas y contextos** que los guía: en lugar de un historial que crece, el contexto **se retroalimenta a través de las células**, es decir, de sus reglas, de sus relaciones con otras células y de los bloques de fichero que leen. Cada llamada al LLM recibe solo lo necesario para un paso pequeño y verificable. El objetivo es que, paso a paso, puedan construir **sistemas completos** y también las redes de células de esos sistemas. → [PRD 0002](docs/prd/0002-constructor-de-sistemas-con-llms-pequenos.md)
+
 ![Red de células contextuales](docs/img/red-de-celulas.png)
 
 ---
@@ -26,13 +30,16 @@ Cada célula es un JSON. El motor ejecuta sus secciones siempre en este orden:
 | 2 | `llm` | Interpreta algo ambiguo con una salida por esquema (`enum`, `type`…) | LLM, validado por el motor |
 | 3 | `checks` | Reglas (`expr`) o heurísticas con pesos y umbral (`score` + `threshold`) | Motor |
 | 4 | `writes` | Deriva facts nuevos con expresiones | Motor |
-| 5 | `conclusion` | Plantilla de texto sobre los facts | Motor |
-| 6 | `edges` | Se dispara hacia otras células según condiciones (`mode`: `all` o `first`) | Motor |
-| 7 | `summary` | Plantilla evaluada **después** de que terminen las células hijas | Motor |
+| 5 | `act` | Acciones con efectos (escribir ficheros, ejecutar tests), con condición opcional | Motor |
+| 6 | `foreach` | Ejecuta una sub-red por cada elemento de una lista | Motor |
+| 7 | `loop` | Repite una sub-red hasta una condición, con máximo de vueltas y detección de atasco | Motor |
+| 8 | `conclusion` | Plantilla de texto sobre los facts | Motor |
+| 9 | `edges` | Se dispara hacia otras células según condiciones (`mode`: `all` o `first`) | Motor |
+| 10 | `summary` | Plantilla evaluada **después** de que terminen las células hijas | Motor |
 
 Equivalencia con una neurona: `sense` y `llm` son las **entradas**, `checks` con `score`/`threshold` son los **pesos y el umbral de activación**, `edges` es el **disparo** y los facts escritos son la **salida**.
 
-La ejecución recorre la red en profundidad y en el orden declarado. Cada célula se dispara como máximo una vez por ejecución. → [ADR 0002](docs/adr/0002-el-llm-propone-el-motor-decide.md), [ADR 0004](docs/adr/0004-celulas-declarativas-y-dominios.md)
+La ejecución recorre la red en profundidad y en el orden declarado. Cada célula se dispara como máximo una vez por ejecución; la única forma de repetir es `loop` o `foreach`, donde cada vuelta abre un ámbito nuevo ([ADR 0006](docs/adr/0006-iteracion-loop-y-foreach.md)). → [ADR 0002](docs/adr/0002-el-llm-propone-el-motor-decide.md), [ADR 0004](docs/adr/0004-celulas-declarativas-y-dominios.md)
 
 ### Ejemplo: una regla determinista
 
@@ -87,7 +94,17 @@ Condiciones, `writes`, argumentos de herramientas y plantillas (`{...}`) usan un
 
 ### Herramientas
 
-Las declara cada célula en `sense` y las ejecuta el motor. Incluidas: `read_constant`, `resolve_symbol`, `list_symbols`, `search_text` y `file_exists` (inspección de código por anclas simbólicas, sin números de línea y sin salir de `project_root`).
+Las declara cada célula en `sense` o `act` y las ejecuta el motor. Incluidas (todas confinadas a `project_root`):
+
+| Herramienta | Efecto | Qué hace |
+|---|---|---|
+| `outline`, `read_block`, `find_blocks` | lectura | Índice de bloques, un bloque por referencia, bloques que mencionan un nombre |
+| `read_constant`, `resolve_symbol`, `list_symbols`, `search_text`, `read_file`, `file_exists`, `check_python` | lectura | Inspección de código y texto |
+| `compare_runs` | lectura | Compara dos ejecuciones de tests: arreglados, rotos (regresión) y que siguen fallando |
+| `make_dirs`, `write_file`, `replace_block`, `insert_block`, `ensure_imports` | `write` | Crear y editar ficheros por bloques, con hash esperado y comprobación de sintaxis |
+| `run_tests` | `exec` | Ejecuta `unittest` en un subproceso y devuelve los fallos con su fichero y bloque |
+
+Las herramientas con efectos devuelven `{"ok": false, "error": ...}` en vez de fallar, para que la red decida qué hacer.
 
 Un dominio añade las suyas en `tools.py`:
 
@@ -102,11 +119,74 @@ def register(registry):
 
 ### LLM: salida por esquema, validación y caché
 
-Para las células con `llm`, el motor envía el esquema en el campo `format` de Ollama (`temperature=0`, `seed` fija), **valida** la respuesta, reintenta con los errores si no es válida y **cachea** la respuesta válida en `<dominio>/.brain_cache/llm.json`. Con los mismos datos de entrada, una re-ejecución da exactamente lo mismo sin llamar al modelo. → [ADR 0005](docs/adr/0005-llm-con-salida-por-esquema-y-cache.md)
+Para las células con `llm`, el motor envía el esquema en el campo `format` de Ollama (`temperature=0`, `seed` fija), **valida** la respuesta, reintenta con los errores si no es válida y **cachea** la respuesta válida en `<dominio>/.brain_cache/llm.json`. Con los mismos datos de entrada, una re-ejecución da exactamente lo mismo sin llamar al modelo. Un fallo de comunicación (timeout o conexión) cuenta como un intento fallido más, y la longitud de la respuesta está limitada (`num_predict`) para cortar generaciones desbocadas: la red nunca se cae por el LLM. → [ADR 0005](docs/adr/0005-llm-con-salida-por-esquema-y-cache.md)
+
+### Bloques anclados
+
+Para que un LLM pequeño lea y modifique **solo lo necesario**, los ficheros se dividen en **bloques**: funciones, métodos, clases, imports y asignaciones en Python; secciones y bloques de código en Markdown; párrafos en texto. Cada bloque se identifica por su **ruta** (`Carrito.agregar`, `Requisitos/Reglas`), su **firma** y un **hash** de su contenido. Los números de línea son solo informativos, porque cambian con cada edición.
+
+- Si la ruta ya no existe, el bloque se busca por hash, firma, nombre y similitud, y se informa de cómo se encontró.
+- Una edición recibe el hash esperado y **se rechaza si el bloque cambió** desde que se leyó.
+- Una edición que rompe la sintaxis de un fichero Python no se escribe.
+
+→ [ADR 0007](docs/adr/0007-bloques-anclados.md)
+
+### Acciones con efectos y permisos
+
+Escribir ficheros y ejecutar tests son acciones (`act`) que el dominio debe permitir en `domain.json` (`"permissions": {"write": true, "exec": true}`). Se comprueba al cargar y todo queda confinado a `project_root`. Los tests se ejecutan en un subproceso local con límite de tiempo y entorno mínimo. **No es un aislamiento real:** el código generado corre con los permisos del usuario. → [ADR 0008](docs/adr/0008-acciones-con-efectos-y-permisos.md)
+
+### Modelos por rol
+
+Cada tarea la hace el modelo más adecuado. Un dominio declara roles de modelo y cada célula `llm` indica el suyo con `"role"` ([ADR 0013](docs/adr/0013-modelos-por-rol.md)):
+
+```json
+"model": "qwen2.5-coder:3b",
+"models": { "lenguaje": "qwen2.5:3b", "codigo": "qwen2.5-coder:3b" },
+"max_tokens": { "codigo": 1024 }
+```
+
+`max_tokens` limita la longitud de respuesta de cada rol, para cortar antes las generaciones desbocadas.
+
+En `dev_python`, el modelo general (`lenguaje`) entiende el contexto, hace el plan y redacta las reglas de negocio, y el modelo de código (`codigo`) escribe los tests, implementa y corrige. Cualquier rol se puede cambiar desde la CLI con `--role-model rol=modelo`.
+
+Además, lo que el motor puede arreglar de forma determinista (por ejemplo, tildes en identificadores) lo arregla él y lo registra, en lugar de gastar reintentos del LLM ([ADR 0014](docs/adr/0014-normalizacion-determinista-antes-que-reintento.md)).
 
 ### Validación al cargar
 
 Al cargar un dominio se comprueba todo: claves desconocidas, ids duplicados, aristas hacia células inexistentes, herramientas no registradas y expresiones o plantillas inválidas. Una red inválida no se ejecuta y se informan todos los errores a la vez.
+
+---
+
+## Construir sistemas: dominio `dev_python`
+
+Red que guía a dos modelos pequeños, `qwen2.5:3b` para el lenguaje y `qwen2.5-coder:3b` para el código, para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
+
+```text
+contexto ─► plan (loop hasta válido) ─► estructura con stubs ─► tests primero (foreach función)
+        ─► implementación por bloque (foreach función) ─► corrección (loop hasta tests en verde, con detección de atasco)
+        ─► red de negocio del proyecto (foreach regla) ─► informe
+```
+
+- El **plan** divide el sistema en módulos y funciones pequeñas, y para cada función indica **qué devuelve y en qué unidades** (el contrato que comparten tests e implementación, [ADR 0017](docs/adr/0017-contrato-de-retorno-en-el-plan.md)). Una herramienta lo valida y, si no es válido, devuelve los errores al LLM.
+- La **estructura** se crea de forma determinista, con stubs de cada función que sirven de anclajes.
+- Los **tests se escriben antes** que la implementación.
+- Cada **implementación y corrección** sustituye un solo bloque. El LLM recibe solo ese bloque, sus tests y el error anterior.
+- En cada vuelta de corrección se comparan los tests con la vuelta anterior; si una corrección **rompe** tests que pasaban, se revierte.
+- El LLM recibe la **línea exacta** que falla y las **reglas de negocio**. Si una corrección se aplica pero el test sigue fallando, se le avisa para que pruebe otra cosa, y los fallos se **rotan** en lugar de insistir siempre en el primero ([ADR 0012](docs/adr/0012-retroalimentacion-del-ciclo-de-correccion.md)).
+- Las salidas del modelo de código se acotan (máximo 3 tests por función y longitud máxima por rol) y la corrección ataca primero la **función con más tests fallando**, mostrando al LLM los fallos relacionados ([ADR 0015](docs/adr/0015-acotar-salidas-y-priorizar-correcciones.md)). El atasco solo se declara cuando ya se han intentado todas las funciones que fallan ([ADR 0016](docs/adr/0016-atasco-por-grupos-sin-intentar.md)), y las comparaciones de decimales con `assertEqual` se convierten en `assertAlmostEqual`.
+- La **red de negocio** del proyecto: el LLM escribe solo la condición y los textos de cada regla, y el motor monta las células, las valida y ejecuta la red.
+
+Uso:
+
+```bash
+python -m braincontext domains/dev_python --project-root workspace/descuentos --set contexto.texto=@domains/dev_python/ejemplos/descuentos.md --trace
+```
+
+Para comparar modelos con el mismo contexto ([H008](docs/historias/H008-comparar-modelos.md)):
+
+```bash
+python scripts/comparar_modelos.py --context domains/dev_python/ejemplos/descuentos.md --models qwen2.5-coder:3b qwen2.5:3b --no-cache
+```
 
 ---
 
@@ -138,7 +218,7 @@ python -m braincontext domains/soporte_cliente --validate
 - `--trace`: traza en vivo de disparos, facts, condiciones y respuestas del LLM.
 - `--json`: resultado completo (facts, conclusiones, células disparadas, errores y traza).
 - `--no-cache`: ignora la caché del LLM.
-- `--model`, `--ollama-url`, `--entry`.
+- `--model` (modelo por defecto), `--role-model rol=modelo` (modelo de un rol, repetible), `--ollama-url`, `--entry`, `--project-root`.
 
 Desde Python:
 
@@ -167,7 +247,9 @@ BrainContext/
 │   ├── engine.py             # Ejecución de la red: capas de cada célula, disparos, traza
 │   ├── spec.py               # Carga y validación de dominios y células
 │   ├── expr.py               # Lenguaje de expresiones y plantillas seguro
-│   ├── tools.py              # Registro de herramientas e incluidas (inspección de código)
+│   ├── tools.py              # Registro de herramientas (con su efecto) e inspección de código
+│   ├── blocks.py             # Bloques anclados: dividir, localizar y editar ficheros
+│   ├── codetools.py          # Herramientas de bloques, escritura y ejecución de tests
 │   ├── llm.py                # Cliente Ollama, esquema, validación, reintentos y caché
 │   └── __main__.py           # CLI
 ├── domains/
@@ -179,9 +261,16 @@ BrainContext/
 │       ├── domain.json
 │       ├── tools.py          # Herramienta propia: plazo_devolucion
 │       └── cells/
+│   └── dev_python/           # Red que construye proyectos Python y sus redes de negocio
+│       ├── domain.json       # permisos write/exec y modelos por rol (lenguaje, codigo)
+│       ├── tools.py          # validar plan, stubs, insertar tests, implementar, corregir, generar red
+│       ├── cells/            # 22 células: fases, bucles y correcciones
+│       └── ejemplos/         # contextos de ejemplo
 ├── docs/
+│   ├── historias/            # Requisitos tal como se dictaron + interpretación (historias de usuario)
 │   ├── prd/                  # Qué y por qué (Product Requirements Documents)
 │   └── adr/                  # Decisiones de arquitectura (Architecture Decision Records)
+├── workspace/                # Proyectos generados (no versionado)
 └── tests/
 ```
 
@@ -196,11 +285,15 @@ BrainContext/
 
 ## Documentación de diseño
 
-- [PRD 0001 — Red de células contextuales deterministas](docs/prd/0001-red-de-celulas-deterministas.md)
-- [ADRs](docs/adr/README.md): registro de decisiones, *el LLM propone, el motor decide*, pizarra de facts, células declarativas y dominios, LLM con esquema y caché.
+El orden de trabajo es: **historia → PRD → ADRs → README → código**.
+
+- [Historias](docs/historias/README.md): cada requisito tal como se dictó, cómo se interpretó y sus criterios de aceptación.
+- [PRD 0001 — Red de células contextuales deterministas](docs/prd/0001-red-de-celulas-deterministas.md) (implementado).
+- [PRD 0002 — Constructor de sistemas con LLMs pequeños](docs/prd/0002-constructor-de-sistemas-con-llms-pequenos.md) (implementado).
+- [ADRs](docs/adr/README.md): *el LLM propone, el motor decide*, pizarra de facts, células declarativas, LLM con esquema y caché, iteración, bloques anclados, acciones con efectos, contexto retroalimentado, construcción guiada por tests y generación de redes.
 
 ## Próximos pasos
 
 - Votación entre varias respuestas del LLM en células críticas (marcar como `incierto` si no hay acuerdo).
-- Tests de referencia por dominio a partir de la caché y de la traza.
 - Ejecución de sub-redes (una célula que delega en otro dominio).
+- Ejecución de tests en contenedor como alternativa al subproceso local.

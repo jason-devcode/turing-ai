@@ -1,0 +1,54 @@
+{
+  "id": "corregir",
+  "description": "Estado de los tests antes de modificar: revierte regresiones, detecta correcciones sin efecto y elige el fallo menos intentado.",
+  "sense": [
+    {
+      "tool": "run_tests",
+      "as": "pruebas"
+    },
+    {
+      "tool": "compare_runs",
+      "args": {
+        "before": "{pruebas_previas}",
+        "after": "{pruebas}"
+      },
+      "as": "comparacion"
+    },
+    {
+      "tool": "elegir_fallo",
+      "args": {
+        "pruebas": "{pruebas}",
+        "historial": "{correccion.historial}",
+        "funciones": "{plan.funciones}"
+      },
+      "as": "fallo"
+    }
+  ],
+  "checks": [
+    {
+      "id": "regresion",
+      "expr": "get('comparacion.regression', false) and get('cambio.ok', false)"
+    },
+    {
+      "id": "sin_efecto",
+      "expr": "get('cambio.ok', false) and get('cambio.test') in get('comparacion.still_failing', [])"
+    }
+  ],
+  "conclusion": "Vuelta {fase_correccion.iter}: {pruebas.pasan}/{pruebas.total} tests pasan{(' (regresión en ' + str(comparacion.broken) + ')') if corregir.regresion else ''}.",
+  "edges": {
+    "mode": "first",
+    "to": [
+      {
+        "when": "corregir.regresion",
+        "next": "revertir"
+      },
+      {
+        "when": "get('fallo') != null",
+        "next": "reparar"
+      }
+    ]
+  },
+  "writes": {
+    "correccion.descartados": "correccion.descartados + ([cambio.objetivo + ' en ' + cambio.new_path + ' no arregló ' + cambio.test + ' (siguió fallando)'] if corregir.sin_efecto else [])"
+  }
+}

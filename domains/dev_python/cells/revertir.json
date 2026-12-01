@@ -1,0 +1,9 @@
+{
+  "id": "revertir",
+  "description": "Deshace el último cambio porque rompió tests que pasaban.",
+  "act": [
+    { "tool": "replace_block", "args": { "file_path": "{cambio.archivo}", "block": "{cambio.new_path}", "content": "{cambio.previous_content}" }, "as": "reversion" }
+  ],
+  "conclusion": "{('Cambio revertido en ' + cambio.archivo + ' (' + cambio.new_path + ')') if reversion.ok else 'No se pudo revertir: ' + str(reversion.error)}",
+  "edges": ["tras_revertir"]
+}

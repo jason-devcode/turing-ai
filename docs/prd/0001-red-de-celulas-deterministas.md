@@ -1,7 +1,8 @@
 # PRD 0001 — Red de células contextuales deterministas
 
-- **Estado:** Aprobado
+- **Estado:** Implementado
 - **Fecha:** 2026-12-01
+- **Historias:** [H001](../historias/H001-no-determinismo-de-las-reglas.md), [H002](../historias/H002-red-de-celulas-determinista.md), [H003](../historias/H003-documentar-e-implementar-el-diseno.md)
 - **ADRs relacionados:** [0002](../adr/0002-el-llm-propone-el-motor-decide.md), [0003](../adr/0003-estado-como-pizarra-de-facts.md), [0004](../adr/0004-celulas-declarativas-y-dominios.md), [0005](../adr/0005-llm-con-salida-por-esquema-y-cache.md)
 
 ## Problema

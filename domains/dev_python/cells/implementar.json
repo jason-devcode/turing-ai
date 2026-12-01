@@ -1,0 +1,61 @@
+{
+  "id": "implementar",
+  "description": "Lee solo el stub y sus tests, pide la implementación al LLM y sustituye el bloque con hash esperado.",
+  "sense": [
+    {
+      "tool": "contexto_funcion",
+      "args": {
+        "fn": "{fn}"
+      },
+      "as": "implementar.ctx"
+    }
+  ],
+  "llm": {
+    "instructions": [
+      "Implementa UNA función Python a partir de su stub (datos.implementar.ctx.stub): firma, descripción y ejemplos.",
+      "Los tests que debe pasar están en datos.implementar.ctx.tests. Hazlos pasar sin cambiar la firma.",
+      "datos.implementar.ctx.otras_funciones son las firmas de otras funciones del mismo módulo; puedes llamarlas.",
+      "datos.plan.reglas son las reglas de negocio del sistema: respétalas si afectan a esta función.",
+      "Si datos.implementar.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
+    ],
+    "inputs": [
+      "implementar.ctx.stub",
+      "implementar.ctx.tests",
+      "implementar.ctx.otras_funciones",
+      "plan.reglas",
+      "implementar.resultado.error"
+    ],
+    "rules": [
+      "devuelve solo la función completa (def con la misma firma y parámetros), sin tests ni otras funciones",
+      "'datos' solo describe la información que recibes: no lo uses en el código",
+      "no dejes raise NotImplementedError",
+      "solo biblioteca estándar; pon en imports las líneas import que necesites (lista vacía si ninguna)",
+      "el código debe compilar"
+    ],
+    "output": {
+      "codigo": {
+        "type": "string"
+      },
+      "imports": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "role": "codigo"
+  },
+  "act": [
+    {
+      "tool": "implementar_funcion",
+      "args": {
+        "archivo": "{fn.archivo}",
+        "funcion": "{fn.nombre}",
+        "codigo": "{implementar.codigo}",
+        "imports": "{implementar.imports}",
+        "expected_hash": "{get('implementar.ctx.hash')}"
+      },
+      "as": "implementar.resultado"
+    }
+  ]
+}

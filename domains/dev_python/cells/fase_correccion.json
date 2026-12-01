@@ -1,0 +1,24 @@
+{
+  "id": "fase_correccion",
+  "description": "Ejecuta los tests y corrige una función por vuelta (máx. 8), rotando por grupos, revirtiendo regresiones y deteniéndose solo si, intentadas todas, nada cambia en 3 vueltas.",
+  "writes": {
+    "pruebas_previas": "null",
+    "cambio": "null",
+    "correccion.descartados": "[]",
+    "correccion.historial": "[]"
+  },
+  "loop": {
+    "body": "corregir",
+    "until": "get('pruebas.ok', false)",
+    "max_iter": 8,
+    "progress": "str(get('pruebas.firma')) + '#' + str(get('fallo.grupos_sin_intentar'))",
+    "patience": 3
+  },
+  "conclusion": "Ciclo de corrección: {fase_correccion.loop.iteraciones} vueltas{' (atasco: el mismo fallo se repite)' if fase_correccion.loop.atasco else ''}.",
+  "edges": [
+    {
+      "when": "not get('pruebas.ok', false)",
+      "next": "verificacion_final"
+    }
+  ]
+}

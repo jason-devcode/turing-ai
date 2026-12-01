@@ -1,0 +1,6 @@
+{
+  "id": "fase_red",
+  "description": "Genera la red de células de negocio del proyecto: una célula por regla, montada y validada por el motor.",
+  "foreach": { "in": "plan.reglas", "as": "regla", "body": "regla_celula" },
+  "edges": ["cerrar_red"]
+}
