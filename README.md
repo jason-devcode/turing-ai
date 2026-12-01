@@ -147,7 +147,7 @@ Cada tarea la hace el modelo más adecuado. Un dominio declara roles de modelo y
 
 `max_tokens` limita la longitud de respuesta de cada rol, para cortar antes las generaciones desbocadas. El cliente de Ollama desactiva el razonamiento previo («thinking») de modelos como `qwen3`, que con salida JSON agota los tokens pensando y devuelve el contenido vacío. El razonamiento por pasos ya lo da la red de células.
 
-Los modelos actuales salen de mediciones ([H024](docs/historias/H024-modelos-de-4b.md)).
+Los modelos actuales salen de mediciones ([H024](docs/historias/H024-modelos-de-4b.md)); la lista de candidatos por probar está en [docs/modelos-candidatos.md](docs/modelos-candidatos.md).
 
 En `dev_python`, el modelo general (`lenguaje`) entiende el contexto, hace el plan y redacta las reglas de negocio, y el modelo de código (`codigo`) escribe los tests, implementa y corrige. Cualquier rol se puede cambiar desde la CLI con `--role-model rol=modelo`.
 
