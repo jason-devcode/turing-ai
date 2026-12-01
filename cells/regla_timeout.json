@@ -1,0 +1,10 @@
+{
+  "id": "regla_timeout",
+  "type": "pure",
+  "allowed_next": ["check_config"],
+  "context": [
+    "Regla fija: TIMEOUT_SEC debe ser menor o igual a 15.",
+    "Si en recent_evidence aún no aparece TIMEOUT_SEC: pon payload={\"target_file\": \"config.py\", \"target_symbol\": \"TIMEOUT_SEC\"} y usa op='call', next_ref='check_config'.",
+    "Si en recent_evidence ya aparece TIMEOUT_SEC: conserva tu última conclusión sobre si cumple o no (<= 15 vs valor actual) y usa op='return', next_ref=''."
+  ]
+}

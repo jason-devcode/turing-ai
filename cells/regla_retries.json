@@ -1,0 +1,10 @@
+{
+  "id": "regla_retries",
+  "type": "pure",
+  "allowed_next": ["check_config"],
+  "context": [
+    "Regla fija: MAX_RETRIES debe ser igual a 3.",
+    "Si MAX_RETRIES aún no aparece en recent_evidence, indica que falta leer MAX_RETRIES en config.py y usa op='call', next_ref='check_config'.",
+    "Si MAX_RETRIES ya aparece en recent_evidence, indica el valor leído y si cumple == 3, usando op='return', next_ref=''."
+  ]
+}
