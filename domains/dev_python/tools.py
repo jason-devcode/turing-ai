@@ -113,6 +113,32 @@ def _fusionar_modulos(modulos: Any, normalizaciones: list[str]) -> Any:
     return fusionados
 
 
+def _fusionar_variantes(modulos: Any, limite: int, normalizaciones: list[str]) -> Any:
+    """H021: si el plan supera el límite, una función que es variante por nombre de otra
+    (calcular_con_iva_negativo de calcular_con_iva) se fusiona con la base (su descripción se añade a la base)."""
+    if not isinstance(modulos, list):
+        return modulos
+    modulos = [dict(m, funciones=[dict(f) for f in m.get("funciones") or [] if isinstance(f, dict)]) if isinstance(m, dict) else m for m in modulos]
+    todas = [(m, f) for m in modulos if isinstance(m, dict) for f in m["funciones"]]
+    if len(todas) <= limite:
+        return modulos
+    nombres = {normalize_ident(f.get("nombre")): (m, f) for m, f in todas if normalize_ident(f.get("nombre"))}
+    for nombre in sorted(nombres, key=len, reverse=True):
+        if len([1 for m in modulos if isinstance(m, dict) for _ in m["funciones"]]) <= limite:
+            break
+        base = next((b for b in sorted(nombres, key=len, reverse=True) if b != nombre and nombre.startswith(b + "_") and b in nombres), None)
+        if base is None:
+            continue
+        mod_v, variante = nombres.pop(nombre)
+        _, fn_base = nombres[base]
+        extra = str(variante.get("descripcion") or "").strip()
+        if extra:
+            fn_base["descripcion"] = (str(fn_base.get("descripcion") or "").rstrip(". ") + ". Además: " + extra).strip()
+        mod_v["funciones"] = [f for f in mod_v["funciones"] if f is not variante]
+        normalizaciones.append(f"función '{nombre}' fusionada en '{base}' (variante de la misma función; límite de {limite})")
+    return [m for m in modulos if not isinstance(m, dict) or m["funciones"]]
+
+
 def _deduplicar_funciones(modulos: Any, normalizaciones: list[str]) -> Any:
     """ADR 0014: una función repetida con la misma firma en varios módulos se deja solo en el más afín por nombre."""
     if not isinstance(modulos, list):
@@ -204,7 +230,9 @@ def parse_ejemplo(texto: Any, nombre: str, node: ast.FunctionDef) -> tuple[dict[
     return {"llamada": ast.unparse(call), "esperado": esperado, "formula": derecha}, None
 
 
-def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "") -> dict[str, Any]:
+def validar_plan(
+    ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
+) -> dict[str, Any]:
     """Valida el plan del LLM. Normaliza lo mecánico (ADR 0014) y devuelve errores concretos del resto."""
     errores: list[str] = []
     normalizaciones: list[str] = []
@@ -222,6 +250,11 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
     vistos_fn: set[str] = set()
     modulos = _fusionar_modulos(modulos, normalizaciones)
     modulos = _deduplicar_funciones(modulos, normalizaciones)
+    limite = max_funciones if isinstance(max_funciones, int) and not isinstance(max_funciones, bool) and max_funciones > 0 else None
+    if limite is not None:
+        modulos = _fusionar_variantes(modulos, limite, normalizaciones)
+    propuestas = [f for m in (modulos if isinstance(modulos, list) else []) if isinstance(m, dict)
+                  for f in (m.get("funciones") or []) if isinstance(f, dict)]
     for i, mod in enumerate(modulos):
         if not isinstance(mod, dict):
             errores.append(f"modulos[{i}] debe ser un objeto")
@@ -312,6 +345,11 @@ def validar_plan(ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = Non
         vistas_r.add(rid)
         reglas_ok.append({"id": rid, "descripcion": str(r.get("descripcion", ""))})
 
+    if limite is not None and len(propuestas) > limite:  # se cuentan todas las propuestas, también las que tienen errores
+        nombres = [normalize_ident(f.get("nombre")) or str(f.get("nombre")) for f in propuestas]
+        errores.insert(0, f"el sistema debe tener como máximo {limite} función(es) y el plan tiene {len(propuestas)} ({nombres}); "
+                          f"agrupa la lógica en {'una sola función' if limite == 1 else str(limite) + ' funciones'}: los casos de error "
+                          f"(por ejemplo, un valor negativo) se tratan dentro de la propia función lanzando ValueError")
     ok = not errores
     return {
         "ok": ok,
@@ -953,10 +991,13 @@ def construir_celula_regla(ctx: ToolContext, regla_id: str, descripcion: str, he
         if isinstance(clave, str) and not _FACT_KEY.match(clave):  # normalización determinista (ADR 0014)
             partes = [normalize_ident(p) for p in clave.split(".")]
             fija = ".".join(p for p in partes if p)
+            if fija and "." not in fija:  # H021: clave sin entidad -> entrada.<clave>
+                fija = f"entrada.{fija}"
             if _FACT_KEY.match(fija):
                 normalizaciones.append(f"{clave} → {fija}")
                 if isinstance(condicion, str):
-                    condicion = condicion.replace(clave, fija)
+                    # solo apariciones completas (no dentro de otra clave con puntos)
+                    condicion = re.sub(rf"(?<![\w.]){re.escape(clave)}(?![\w])", fija, condicion)
                 clave = fija
         if not isinstance(clave, str) or not _FACT_KEY.match(clave):
             return {"ok": False, "error": f"clave '{clave}' inválida: usa entidad.atributo en snake_case (p. ej. pedido.total)"}

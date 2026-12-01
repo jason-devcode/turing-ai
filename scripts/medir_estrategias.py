@@ -49,10 +49,10 @@ def config(trace: bool) -> EngineConfig:
     return EngineConfig(live_trace=True, trace_kinds=None if trace else TIPOS_CONSOLA)
 
 
-def generar_plan(contexto: str, model: str, roles: dict[str, str], seed: int, trace: bool) -> dict[str, Any]:
+def generar_plan(contexto: str, model: str, roles: dict[str, str], seed: int, trace: bool, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     domain = load_domain(DOMINIO, project_root=REPO / "workspace" / ".plan-tmp")
     default, por_rol = clientes(domain, model, roles, seed)
-    result = Engine(domain, llm=default, llms=por_rol, config=config(trace)).run({"contexto.texto": contexto}, entry="fase_plan")
+    result = Engine(domain, llm=default, llms=por_rol, config=config(trace)).run({"contexto.texto": contexto, **(extra or {})}, entry="fase_plan")
     plan = result.facts.get("plan")
     if not isinstance(plan, dict) or not plan.get("ok"):
         raise SystemExit(f"no se obtuvo un plan válido: {plan.get('errores') if isinstance(plan, dict) else plan}")
@@ -110,6 +110,8 @@ def main() -> int:
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="modelo por defecto")
     parser.add_argument("--role-model", action="append", default=[], metavar="ROL=MODELO")
     parser.add_argument("--semilla", type=int, default=42)
+    parser.add_argument("--set", dest="facts", action="append", default=[], metavar="CLAVE=VALOR",
+                        help="fact adicional para todas las ejecuciones (valor JSON si es posible), p. ej. limites.funciones=1")
     parser.add_argument("--trace", action="store_true", help="traza completa en la consola")
     parser.add_argument("--revision", nargs="+", default=["no", "si"], choices=["no", "si"],
                         help="con --comparar-revision: qué variantes ejecutar (por defecto, las dos)")
@@ -123,6 +125,13 @@ def main() -> int:
         return 2
     out.mkdir(parents=True, exist_ok=True)
     contexto = Path(args.context).read_text(encoding="utf-8")
+    extra: dict[str, Any] = {}
+    for item in args.facts:
+        clave, valor = item.split("=", 1)
+        try:
+            extra[clave] = json.loads(valor)
+        except json.JSONDecodeError:
+            extra[clave] = valor
     roles = {**load_domain(DOMINIO).models, **dict(r.split("=", 1) for r in args.role_model)}
 
     plan: dict[str, Any] | None = None
@@ -135,7 +144,7 @@ def main() -> int:
             print(f"== Plan cargado de {args.plan}", flush=True)
         else:
             print(f"== Generando el plan (semilla {args.semilla}) …", flush=True)
-            plan = generar_plan(contexto, args.model, roles, args.semilla, args.trace)
+            plan = generar_plan(contexto, args.model, roles, args.semilla, args.trace, extra)
         (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"== Plan fijo: {plan['paquete']}, {len(plan['funciones'])} funciones: {[f['nombre'] for f in plan['funciones']]}", flush=True)
         variantes = [(e, {"plan": plan, "estrategia.tests": e}, "desde_plan") for e in args.estrategias]
@@ -151,7 +160,7 @@ def main() -> int:
             print(f"\n== [{nombre}] repetición {r}/{args.repeticiones} (semilla {seed}) en {project}", flush=True)
             inicio = time.monotonic()
             result = Engine(domain, llm=default, llms=por_rol, config=config(args.trace)).run(
-                {"contexto.texto": contexto, **facts}, entry=entrada
+                {"contexto.texto": contexto, **extra, **facts}, entry=entrada
             )
             m = metrics(result, time.monotonic() - inicio)
             pasan, total = (int(x) for x in m["tests"].split("/"))

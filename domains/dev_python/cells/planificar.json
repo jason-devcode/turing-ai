@@ -5,6 +5,7 @@
     "instructions": [
       "Eres el arquitecto de un sistema Python. Lee el contexto (datos.contexto.texto) y diseña el sistema.",
       "Divide el sistema en módulos pequeños y cohesionados; cada módulo tiene funciones pequeñas, puras y fáciles de probar. Cada función aparece en un solo módulo.",
+      "Si datos.limites.funciones tiene un valor, el sistema debe tener como máximo ese número de funciones en total: no añadas funciones auxiliares.",
       "Para cada función da: nombre, firma con tipos (por ejemplo calcular_total(precios: list[float]) -> float), una descripción precisa del comportamiento (incluidos casos límite y las excepciones que lanza), 'devuelve' (qué devuelve exactamente y en qué unidades o escala, por ejemplo 'importe del descuento en euros' o 'porcentaje de descuento entre 0 y 30') y de 1 a 3 ejemplos orientativos con el formato 'llamada -> resultado'.",
       "reglas_negocio: condiciones de negocio verificables que aparecen en el contexto (por ejemplo 'el descuento total no supera el 30%'), cada una con un id en snake_case distinto de los nombres de función y una descripción.",
       "Si datos.revision.problemas tiene elementos, la revisión de tu plan anterior frente al contexto encontró esos problemas de diseño (parámetros que faltan, unidades, contradicciones): rediseña esas funciones para resolverlos.",
@@ -12,6 +13,7 @@
     ],
     "inputs": [
       "contexto.texto",
+      "limites.funciones",
       "plan.errores",
       "revision.problemas"
     ],
@@ -101,7 +103,8 @@
         "paquete": "{planificar.paquete}",
         "modulos": "{planificar.modulos}",
         "reglas": "{planificar.reglas_negocio}",
-        "descripcion": "{planificar.descripcion}"
+        "descripcion": "{planificar.descripcion}",
+        "max_funciones": "{get('limites.funciones')}"
       },
       "as": "plan"
     }

@@ -771,3 +771,66 @@ class H020RecoveryTest(H020Test):
 class ReviewDefaultTest(unittest.TestCase):
     def test_review_is_disabled_by_default(self):
         self.assertEqual(load_domain(REPO / "domains" / "dev_python").facts["estrategia.revision"], "no")
+
+
+class H021Test(unittest.TestCase):
+    def test_function_limit_is_enforced(self):
+        tools = _dev_tools()
+        plan = tools.validar_plan(None, PLAN["paquete"], PLAN["modulos"], PLAN["reglas_negocio"], PLAN["descripcion"], max_funciones=1)
+        self.assertFalse(plan["ok"])
+        self.assertIn("como máximo 1 función(es) y el plan tiene 2 (['doble', 'sumar'])", plan["errores"][0])
+        self.assertTrue(tools.validar_plan(None, PLAN["paquete"], PLAN["modulos"], PLAN["reglas_negocio"], "", max_funciones=2)["ok"])
+        self.assertTrue(tools.validar_plan(None, PLAN["paquete"], PLAN["modulos"], PLAN["reglas_negocio"], "", max_funciones=None)["ok"])
+
+    def test_limit_reaches_the_planner(self):
+        llm = FakeDevLLM()
+        project = Path(tempfile.mkdtemp(prefix="bc_h021_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        result = Engine(domain, llm=llm).run({"contexto.texto": "Una sola función de ejemplo.", "limites.funciones": 1})
+        self.assertEqual(llm.plan_inputs[0]["limites.funciones"], 1)
+        self.assertEqual(llm.calls.count("plan"), 3)  # el plan simulado tiene 2 funciones: se rechaza
+        self.assertFalse(result.facts["plan.ok"])
+        self.assertIn("como máximo 1", result.facts["plan.errores"][0])
+
+    def test_example_context_exists(self):
+        texto = (REPO / "domains" / "dev_python" / "ejemplos" / "n1_precio_con_iva.md").read_text()
+        self.assertIn("21 %", texto)
+
+
+class H021RuleKeysTest(unittest.TestCase):
+    def test_key_without_entity_gets_entrada_prefix(self):
+        from braincontext.tools import ToolContext
+
+        tools = _dev_tools()
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_h021r_")))
+        res = tools.construir_celula_regla(
+            ctx, "precio_no_negativo", "El precio sin IVA nunca puede ser negativo.",
+            [{"clave": "precio_sin_iva", "tipo": "number", "ejemplo": 100}],
+            "precio_sin_iva >= 0", "El precio es válido.", "El precio no puede ser negativo.",
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["normalizaciones"], ["precio_sin_iva → entrada.precio_sin_iva"])
+        celda = json.loads(ctx.read_text("brain/cells/precio_no_negativo.json"))
+        self.assertEqual(celda["checks"][0]["expr"], "entrada.precio_sin_iva >= 0")
+
+
+class H021Level2Test(unittest.TestCase):
+    def test_variant_functions_are_merged_when_over_limit(self):
+        tools = _dev_tools()
+        f = lambda n, d, r="float": {"nombre": n, "firma": f"{n}(precio: float) -> {r}", "descripcion": d, "devuelve": "precio en euros" if r == "float" else "None"}
+        modulos = [
+            {"nombre": "precio_con_iva", "funciones": [f("calcular_con_iva", "Calcula el precio con IVA."), f("calcular_con_iva_negativo", "Si el precio es negativo lanza ValueError.", "None")]},
+            {"nombre": "precio_sin_iva", "funciones": [f("calcular_sin_iva", "Calcula el precio sin IVA."), f("calcular_sin_iva_negativo", "Si el precio es negativo lanza ValueError.", "None")]},
+        ]
+        plan = tools.validar_plan(None, "precio_iva", modulos, [], "", max_funciones=2)
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual([x["nombre"] for x in plan["funciones"]], ["calcular_con_iva", "calcular_sin_iva"])
+        self.assertIn("Además: Si el precio es negativo lanza ValueError.", plan["funciones"][0]["descripcion"])
+        self.assertEqual(sum("fusionada" in n for n in plan["normalizaciones"]), 2)
+
+    def test_limit_error_counts_all_proposed_functions(self):
+        tools = _dev_tools()
+        malas = [{"nombre": n, "firma": f"{n}(x: int) -> int", "descripcion": "", "devuelve": ""} for n in ("a", "b", "c")]
+        plan = tools.validar_plan(None, "pkg", [{"nombre": "m", "funciones": malas}], [], "", max_funciones=2)
+        self.assertFalse(plan["ok"])
+        self.assertIn("como máximo 2 función(es) y el plan tiene 3", plan["errores"][0])  # primero, aunque haya otros errores

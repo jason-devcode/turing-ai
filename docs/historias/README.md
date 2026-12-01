@@ -40,3 +40,4 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H018](H018-nombres-normalizados-en-el-codigo.md) | Los nombres de funciones en el código siguen la normalización del plan | Hecha |
 | [H019](H019-medicion-con-plan-fijo.md) | Medir las estrategias con el plan fijo y varias repeticiones | Hecha |
 | [H020](H020-revisar-el-plan.md) | Revisar el plan contra el contexto antes de construir | Hecha |
+| [H021](H021-empezar-por-una-funcion.md) | Empezar por un sistema de una sola función e ir mejorando poco a poco | En curso |
