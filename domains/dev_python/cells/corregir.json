@@ -43,12 +43,28 @@
         "next": "revertir"
       },
       {
+        "when": "get('fallo') != null and get('corregir.obligado') == 'reimplementar'",
+        "next": "reimplementar"
+      },
+      {
         "when": "get('fallo') != null",
         "next": "reparar"
       }
     ]
   },
   "writes": {
-    "correccion.descartados": "correccion.descartados + ([cambio.objetivo + ' en ' + cambio.new_path + ' no arregló ' + cambio.test + ' (siguió fallando)'] if corregir.sin_efecto else [])"
-  }
+    "correccion.descartados": "correccion.descartados + ([cambio.objetivo + ' en ' + cambio.new_path + ' no arregló ' + cambio.test + ' (siguió fallando)'] if corregir.sin_efecto else [])",
+    "corregir.obligado": "null"
+  },
+  "act": [
+    {
+      "tool": "objetivo_obligado",
+      "args": {
+        "descartados": "{correccion.descartados}",
+        "test": "{get('fallo.test')}"
+      },
+      "as": "corregir.obligado",
+      "when": "get('fallo') != null"
+    }
+  ]
 }

@@ -230,6 +230,24 @@ def parse_ejemplo(texto: Any, nombre: str, node: ast.FunctionDef) -> tuple[dict[
     return {"llamada": ast.unparse(call), "esperado": esperado, "formula": derecha}, None
 
 
+_FUNCIONES_FORMULA = {"round", "min", "max", "abs", "sum", "len", "int", "float", "str"}
+
+
+def _validar_formula(formula: str, params: list[str], nombres_plan: set[str]) -> str | None:
+    """ADR 0028: la fórmula es una expresión que solo usa parámetros, funciones del plan, literales y funciones básicas."""
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError as exc:
+        return f"no es una expresión Python válida ({exc.msg})"
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Attribute, ast.NamedExpr)):
+            return f"usa una construcción no permitida ({type(n).__name__})"
+    desconocidos = sorted({n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} - set(params) - nombres_plan - _FUNCIONES_FORMULA)
+    if desconocidos:
+        return f"usa nombres que no son parámetros ni funciones del sistema: {desconocidos}"
+    return None
+
+
 def validar_plan(
     ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
 ) -> dict[str, Any]:
@@ -305,12 +323,26 @@ def validar_plan(
                 errores.append(f"{where} ({nombre}): devuelve {retorno} pero 'devuelve' no indica la unidad o escala ('{devuelve}'); por ejemplo 'importe en euros', 'porcentaje entre 0 y 100' o 'fracción entre 0 y 1'")
                 continue
             firma = ast.unparse(node).split("\n")[0].removeprefix("def ").rstrip(":")
+            formula = str(fn.get("formula") or "").strip().strip("`")
+            if "->" in formula or "→" in formula or "=>" in formula:  # 'f(args) -> expr' (formato de los ejemplos): se queda la expresión
+                izquierda, derecha = _SEPARADORES.sub(" -> ", formula).rsplit("->", 1)
+                if re.match(r"^\s*[^\W\d]\w*\s*\(", izquierda):
+                    normalizaciones.append(f"{where} ({nombre}): fórmula '{formula}' → '{derecha.strip()}'")
+                    formula = derecha.strip()
+            if formula:
+                nombres_plan = {normalize_ident(f.get("nombre")) for f in propuestas} - {None}
+                formula, _ = normalizar_nombres(formula, nombres_plan)
+                motivo = _validar_formula(formula, _arg_names(node), nombres_plan)
+                if motivo:
+                    normalizaciones.append(f"{where} ({nombre}): fórmula descartada: {motivo}")
+                    formula = ""
             funciones.append({
                 "modulo": nombre_mod,
                 "nombre": nombre,
                 "firma": firma,
                 "descripcion": str(fn.get("descripcion", "")),
                 "devuelve": devuelve,
+                "formula": formula,
                 "ejemplos": [str(x) for x in (fn.get("ejemplos") or []) if isinstance(x, (str, int, float))][:3],  # ADR 0023: orientativos
                 "casos": [],
                 "archivo": f"{paquete}/{nombre_mod}.py",
@@ -370,6 +402,8 @@ def _stub(fn: dict[str, Any]) -> str:
     doc = fn["descripcion"].strip() or "Pendiente de documentar."
     if fn.get("devuelve"):
         doc += f"\n\nDevuelve: {fn['devuelve']}"
+    if fn.get("formula"):
+        doc += f"\nFórmula: {fn['formula']}"
     if fn["ejemplos"]:
         doc += "\n\nEjemplos:\n" + "\n".join(f"- {e}" for e in fn["ejemplos"])
     doc = textwrap.indent(doc, "    ").lstrip()
@@ -509,7 +543,7 @@ def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
 
     def sustituir(m: re.Match[str]) -> str:
         token = m.group(0)
-        if token in validos:
+        if token in validos or token.isascii():  # solo nombres con tildes u otros caracteres no ASCII
             return token
         fijo = normalize_ident(token)
         if fijo in validos:
@@ -794,6 +828,51 @@ def _limpiar_imports(ctx: ToolContext, archivo: str, lineas: list[Any]) -> list[
     return limpias
 
 
+def _nombres_usados(source: str) -> set[str]:
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:
+        return set()
+    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+
+
+def _insertar_imports_locales(source: str, lineas: list[str]) -> str:
+    """Inserta imports al principio del cuerpo de la función (tras el docstring), con su sangría."""
+    if not lineas:
+        return source
+    texto = textwrap.dedent(source)
+    node = ast.parse(texto).body[0]
+    cuerpo = node.body  # type: ignore[attr-defined]
+    primero = cuerpo[1] if len(cuerpo) > 1 and isinstance(cuerpo[0], ast.Expr) and isinstance(getattr(cuerpo[0], "value", None), ast.Constant) and isinstance(cuerpo[0].value.value, str) else cuerpo[0]
+    filas = texto.splitlines(keepends=True)
+    sangria = " " * primero.col_offset
+    ya = {l.strip() for l in filas}
+    nuevas = [f"{sangria}{l}\n" for l in lineas if l not in ya]
+    inicio = min([d.lineno for d in getattr(primero, "decorator_list", [])] + [primero.lineno])
+    return "".join(filas[: inicio - 1] + nuevas + filas[inicio - 1 :])
+
+
+def _preparar_imports(ctx: ToolContext, archivo: str, source: str, lineas: list[Any], plan: dict[str, dict[str, Any]]) -> tuple[str, list[str], list[str]]:
+    """H021 (peldaño 3): limpia los imports propuestos, quita los que el código no usa y pone dentro de la función
+    los de funciones del plan de otros módulos (así no pueden formar imports circulares). Devuelve (source, globales, locales)."""
+    usados = _nombres_usados(source)
+    modulos_plan = {_modulo(f) for f in plan.values()}
+    globales: list[str] = []
+    locales: list[str] = []
+    for linea in _limpiar_imports(ctx, archivo, lineas):
+        nodo = ast.parse(linea).body[0]
+        nombres = [a for a in nodo.names if (a.asname or a.name).split(".")[0] in usados]  # type: ignore[attr-defined]
+        if not nombres:
+            continue  # import no usado: se descarta
+        nodo.names = nombres  # type: ignore[attr-defined]
+        texto = ast.unparse(nodo)
+        if isinstance(nodo, ast.ImportFrom) and nodo.module in modulos_plan:
+            locales.append(texto)
+        else:
+            globales.append(texto)
+    return _insertar_imports_locales(source, locales), globales, locales
+
+
 def implementar_funcion(
     ctx: ToolContext, archivo: str, funcion: str, codigo: Any, imports: Any = None,
     expected_hash: str | None = None, funciones: Any = None,
@@ -809,7 +888,7 @@ def implementar_funcion(
     err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo)  # type: ignore[arg-type]
     if err:
         return {"ok": False, "error": err}
-    lines = _limpiar_imports(ctx, archivo, (list(imports) if isinstance(imports, list) else []) + extra_imports)
+    source, lines, _ = _preparar_imports(ctx, archivo, source, (list(imports) if isinstance(imports, list) else []) + extra_imports, _plan_por_nombre(funciones))
     if lines:
         imp = ensure_imports(ctx, archivo, lines)
         if not imp["ok"]:
@@ -869,7 +948,7 @@ def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[
             info.update(impl_archivo=impl_archivo, impl_bloque=ib["path"], impl_codigo=ib["content"], impl_hash=ib["hash"])
             fn = next((f for f in fns if f["nombre"] == ib["path"].split(".")[-1]), None)
             if fn:
-                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), ejemplos=fn["ejemplos"])
+                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), formula=fn.get("formula", ""), ejemplos=fn["ejemplos"])
     info["catalogo"] = catalogo(fns, excluir=(info.get("impl_bloque") or "").split(".")[-1] or None)
     return info
 
@@ -911,10 +990,42 @@ def elegir_fallo(ctx: ToolContext, pruebas: Any, historial: Any = None, funcione
     return elegido
 
 
-def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None, funciones: Any = None) -> dict[str, Any]:
+def objetivo_obligado(ctx: ToolContext, descartados: Any, test: Any) -> str:
+    """H021 (peldaño 3, ADR 0027): secuencia por test atascado:
+    2 correcciones de la implementación sin efecto -> 'reimplementar' (una vez) -> 'test';
+    2 correcciones del test sin efecto -> 'implementacion'."""
+    if not isinstance(test, str):
+        return "cualquiera"
+    lista = [d for d in descartados if isinstance(d, str)] if isinstance(descartados, list) else []
+    def fallidas(objetivo: str) -> int:
+        return sum(1 for d in lista if d.startswith(f"{objetivo} en ") and f"no arregló {test} " in d)
+    impl, reimpl, tests = fallidas("implementacion"), fallidas("reimplementacion"), fallidas("test")
+    if impl >= 2 and reimpl == 0:
+        return "reimplementar"
+    if impl >= 2 and tests < 2:
+        return "test"
+    if tests >= 2 and impl < 2:
+        return "implementacion"
+    return "cualquiera"
+
+
+def stub_funcion(ctx: ToolContext, funciones: Any, nombre: Any) -> str | None:
+    """ADR 0027: el stub de una función del plan (firma, descripción, contrato y ejemplos), sin implementación."""
+    fn = _plan_por_nombre(funciones).get(str(nombre or "").split(".")[-1])
+    return _stub(fn) if fn else None
+
+
+def aplicar_correccion(
+    ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None, funciones: Any = None, obligado: Any = None,
+    etiqueta: Any = None,
+) -> dict[str, Any]:
     """Aplica la corrección propuesta al bloque de implementación o al de test, con hash esperado."""
     if not isinstance(info, dict) or not info.get("ok"):
         return {"ok": False, "error": "no hay contexto del fallo"}
+    if obligado in ("implementacion", "test") and objetivo != obligado:
+        otro = "la implementación" if obligado == "test" else "el test"
+        return {"ok": False, "error": f"ya se intentó corregir {otro} al menos 2 veces sin efecto para este test: ahora el objetivo debe ser '{obligado}'",
+                "objetivo": objetivo, "test": info.get("test")}
     codigo, normalizaciones = quitar_datos(codigo)
     nombres = set(_plan_por_nombre(funciones)) | {(info.get("impl_bloque") or "").split(".")[-1]} - {""}
     codigo, cambios_nombres = normalizar_nombres(codigo, nombres)
@@ -929,14 +1040,14 @@ def aplicar_correccion(ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, 
         err, source, extra = _check_function(codigo, nombre, _arg_names(current), _plan_por_nombre(funciones), info["impl_archivo"])  # type: ignore[arg-type]
         if err:
             return {"ok": False, "error": err}
-        lines = _limpiar_imports(ctx, info["impl_archivo"], (list(imports) if isinstance(imports, list) else []) + extra)
+        source, lines, _ = _preparar_imports(ctx, info["impl_archivo"], source, (list(imports) if isinstance(imports, list) else []) + extra, _plan_por_nombre(funciones))
         expected = info["impl_hash"]
         if lines:
             imp = ensure_imports(ctx, info["impl_archivo"], lines)
             if not imp["ok"]:
                 return {"ok": False, "error": f"imports: {imp['error']}"}
         res = replace_block(ctx, info["impl_archivo"], info["impl_bloque"], source, expected_hash=expected)
-        res.update(archivo=info["impl_archivo"], objetivo="implementacion", test=info.get("test"), normalizaciones=normalizaciones)
+        res.update(archivo=info["impl_archivo"], objetivo=etiqueta or "implementacion", test=info.get("test"), normalizaciones=normalizaciones)
         return res
     if objetivo == "test":
         if not info.get("test_bloque"):
@@ -1111,6 +1222,8 @@ def register(registry: ToolRegistry) -> None:
     registry.register("validar_plan", validar_plan)
     registry.register("contexto_funcion", contexto_funcion)
     registry.register("contexto_fallo", contexto_fallo)
+    registry.register("objetivo_obligado", objetivo_obligado)
+    registry.register("stub_funcion", stub_funcion)
     registry.register("elegir_fallo", elegir_fallo)
     registry.register("crear_estructura", crear_estructura, effect="write")
     registry.register("insertar_test", insertar_test, effect="write")

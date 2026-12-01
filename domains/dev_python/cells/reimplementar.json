@@ -1,0 +1,75 @@
+{
+  "id": "reimplementar",
+  "description": "ADR 0027: tras correcciones sin efecto, el modelo de código reimplementa la función desde cero a partir del stub, sin ver el código anterior.",
+  "sense": [
+    {
+      "tool": "contexto_fallo",
+      "args": {
+        "fallo": "{fallo}",
+        "funciones": "{plan.funciones}"
+      },
+      "as": "reimplementar.ctx"
+    },
+    {
+      "tool": "stub_funcion",
+      "args": {
+        "funciones": "{plan.funciones}",
+        "nombre": "{get('reimplementar.ctx.impl_bloque')}"
+      },
+      "as": "reimplementar.stub"
+    }
+  ],
+  "llm": {
+    "role": "codigo",
+    "instructions": [
+      "Implementa desde cero UNA función Python a partir de su especificación (datos.reimplementar.stub): firma, descripción, contrato 'Devuelve' y ejemplos.",
+      "Las versiones anteriores de esta función fallaban el test de datos.reimplementar.ctx.test_codigo (error en datos.reimplementar.ctx.mensaje, línea datos.reimplementar.ctx.linea_que_falla). No intentes parchear: lee de nuevo la descripción y aplica la fórmula exactamente como la describe, paso a paso.",
+      "datos.reimplementar.ctx.catalogo lista las demás funciones del sistema: llámalas por su nombre en lugar de reescribirlas; el import se añade solo.",
+      "datos.plan.reglas son las reglas de negocio: respétalas."
+    ],
+    "inputs": [
+      "reimplementar.stub",
+      "reimplementar.ctx.test_codigo",
+      "reimplementar.ctx.mensaje",
+      "reimplementar.ctx.linea_que_falla",
+      "reimplementar.ctx.catalogo",
+      "plan.reglas"
+    ],
+    "rules": [
+      "devuelve solo la función completa con la misma firma y parámetros",
+      "no dejes raise NotImplementedError",
+      "no definas dentro de la función otras funciones del sistema: llámalas",
+      "solo biblioteca estándar; los imports necesarios van en la lista imports"
+    ],
+    "output": {
+      "codigo": {
+        "type": "string"
+      },
+      "imports": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "writes": {
+    "pruebas_previas": "pruebas",
+    "correccion.historial": "correccion.historial + [fallo.grupo]"
+  },
+  "act": [
+    {
+      "tool": "aplicar_correccion",
+      "args": {
+        "info": "{reimplementar.ctx}",
+        "objetivo": "implementacion",
+        "codigo": "{reimplementar.codigo}",
+        "imports": "{reimplementar.imports}",
+        "funciones": "{plan.funciones}",
+        "etiqueta": "reimplementacion"
+      },
+      "as": "cambio"
+    }
+  ],
+  "conclusion": "Reimplementación desde cero de {get('cambio.new_path') or get('cambio.path') or '?'}: {'aplicada' if cambio.ok else 'rechazada: ' + str(cambio.error)}."
+}

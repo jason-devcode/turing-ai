@@ -73,6 +73,37 @@ Como **usuario**, quiero poder limitar el número de funciones del plan, para qu
 - El código generado es correcto (`round(p * 1.21, 2)` y `round(p / 1.21, 2)`, con `ValueError` si el precio es negativo).
 - **Peldaño 2 superado.**
 
+#### Peldaño 3 (2026-12-01): una función usa a la otra (`ejemplos/n3_linea_con_iva.md`), en curso
+
+| Ejecución | Rep. 1 | Rep. 2 | Rep. 3 | Media |
+|---|---|---|---|---|
+| 1.ª | 5/6: el test está mal y se corrigió la implementación 4 veces | **0/2: import circular** creado por una corrección | 5/6: la implementación está mal y se corrigió el test 8 veces | 55,5 % |
+| 2.ª, tras las correcciones | 5/6 | 5/6 | 5/6 | **83,3 %** |
+
+Correcciones aplicadas:
+
+- **Imports seguros:** los imports que el código no usa se descartan, y los de funciones del plan de otros módulos se colocan dentro de la función. Así no pueden formar ciclos al importar; hay un test con dos módulos que se usan mutuamente.
+- **Objetivo obligado:** tras 2 correcciones sin efecto de un mismo objetivo (implementación o test) para un test, se obliga a corregir el otro (`objetivo_obligado`).
+- **Fallo de H018 corregido:** la normalización de nombres también reescribía palabras normales (`Total` → `total` en un docstring); ahora solo toca identificadores con caracteres no ASCII.
+
+Estado: los imports circulares han desaparecido y el resultado es estable, pero **no se cumple el criterio** (3/3 en verde). En las 3 repeticiones el modelo de código implementa `con_iva(precio_unitario) × cantidad` (12,08) en lugar de `con_iva(precio_unitario × cantidad)` (12,10), aunque la descripción del plan lo dice literalmente. El reparador corrige el redondeo en lugar de la fórmula y, al obligarlo a cambiar de objetivo, modifica el test, que era correcto.
+
+Siguiente intento (decisión del usuario: *"Reimplementa"*): cuando las correcciones de la implementación no tienen efecto, se reimplementa la función desde cero a partir del stub, sin ver el código anterior ([ADR 0027](../adr/0027-reimplementar-desde-cero.md)).
+
+**Resultado de la reimplementación (3.ª ejecución):** 5/6 en las 3 repeticiones (83,3 %). La reimplementación se ejecutó en las tres, pero desde el stub el modelo vuelve a escribir `calcular_precio_con_iva(precio_unitario) * cantidad`. **La hipótesis del anclaje queda descartada**: el modelo de código de 3B no interpreta bien la frase «el precio con IVA de (precio unitario × cantidad)». La reimplementación se mantiene (cuesta una llamada por test atascado). La siguiente palanca está en cómo expresa el plan la especificación: cuando una función usa otra, escribir la llamada exacta como código.
+
+Siguiente intento (decisión del usuario: *"Sí, pruébalo"*): el plan incluye para cada función una `formula` en código, validada por el motor y visible en el stub ([ADR 0028](../adr/0028-formula-en-el-plan.md)).
+
+**Resultado con la fórmula en el plan:**
+
+| Ejecución | Fórmulas | Resultado |
+|---|---|---|
+| 4.ª | correctas, pero con el formato de los ejemplos (`f(args) -> expr`): **descartadas** por sintaxis inválida | 3/3 con 6/6 (el plan, más simple, ya no incluía la frase confusa) |
+| 5.ª, normalizando `f(args) -> expr` → `expr` | `calcular_precio_con_iva(precio_unitario_sin_iva * cantidad)` **en el plan y en el stub** en las 3 | **3/3 con 6/6 y red válida, ~19 s** |
+
+- Normalización añadida: una fórmula escrita como `función(args) -> expresión` se queda con la expresión (ADR 0014).
+- **Peldaño 3 superado** con la fórmula en el plan. En la 4.ª ejecución el 100 % se obtuvo sin fórmulas, así que no se puede atribuir solo a ellas. La fórmula reduce la ambigüedad que hizo fallar las ejecuciones 1 a 3, y ahora llega de forma fiable al stub.
+
 ## Trazabilidad
 
 - [ADR 0024](../adr/0024-medicion-con-plan-fijo.md) (medición), [ADR 0023](../adr/0023-volver-a-tests-del-llm.md) (estrategia de tests).

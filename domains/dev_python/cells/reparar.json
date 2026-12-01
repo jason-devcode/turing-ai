@@ -9,19 +9,29 @@
         "funciones": "{plan.funciones}"
       },
       "as": "reparar.ctx"
+    },
+    {
+      "tool": "objetivo_obligado",
+      "args": {
+        "descartados": "{correccion.descartados}",
+        "test": "{fallo.test}"
+      },
+      "as": "reparar.obligado"
     }
   ],
   "llm": {
     "instructions": [
       "Un test falla. Decide si el error está en la implementación o en el test y devuelve el bloque corregido completo.",
+      "Si datos.reparar.obligado es 'implementacion' o 'test', las correcciones anteriores del otro objetivo no funcionaron: el objetivo DEBE ser ese.",
       "datos.reparar.ctx.mensaje es el error y datos.reparar.ctx.linea_que_falla es la línea exacta del test que falla (si la implementación lanzó el error, linea_impl_que_falla es la línea de la función).",
       "datos.reparar.ctx.grupo_tamano es cuántos tests fallan en esta misma función y otros_fallos son algunos de ellos: si hay varios, probablemente la causa está en la implementación y un solo cambio puede arreglarlos todos.",
-      "impl_codigo es la función probada; test_codigo es el test completo; descripcion, devuelve (qué devuelve y en qué unidades), ejemplos y datos.plan.reglas son la especificación.",
+      "impl_codigo es la función probada; test_codigo es el test completo; descripcion, devuelve (qué devuelve y en qué unidades), formula (el cálculo exacto en Python, si lo hay), ejemplos y datos.plan.reglas son la especificación.",
       "datos.reparar.ctx.catalogo lista las demás funciones del sistema (import, firma y qué devuelve): llámalas por su nombre en lugar de reescribirlas; el import se añade solo.",
       "La especificación manda: si el test contradice la descripción, los ejemplos o las reglas, corrige el test; si no, corrige la implementación.",
       "datos.correccion.descartados son correcciones anteriores que no funcionaron (no arreglaron el test o rompieron otros) y datos.cambio.error es el motivo del último rechazo: no los repitas, prueba otra solución."
     ],
     "inputs": [
+      "reparar.obligado",
       "reparar.ctx.mensaje",
       "reparar.ctx.linea_que_falla",
       "reparar.ctx.grupo_tamano",
@@ -31,6 +41,7 @@
       "reparar.ctx.test_codigo",
       "reparar.ctx.descripcion",
       "reparar.ctx.devuelve",
+      "reparar.ctx.formula",
       "reparar.ctx.ejemplos",
       "reparar.ctx.catalogo",
       "plan.reglas",
@@ -78,7 +89,8 @@
         "objetivo": "{reparar.objetivo}",
         "codigo": "{reparar.codigo}",
         "imports": "{reparar.imports}",
-        "funciones": "{plan.funciones}"
+        "funciones": "{plan.funciones}",
+        "obligado": "{reparar.obligado}"
       },
       "as": "cambio"
     }

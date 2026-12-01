@@ -7,6 +7,7 @@
       "Divide el sistema en módulos pequeños y cohesionados; cada módulo tiene funciones pequeñas, puras y fáciles de probar. Cada función aparece en un solo módulo.",
       "Si datos.limites.funciones tiene un valor, el sistema debe tener como máximo ese número de funciones en total: no añadas funciones auxiliares.",
       "Para cada función da: nombre, firma con tipos (por ejemplo calcular_total(precios: list[float]) -> float), una descripción precisa del comportamiento (incluidos casos límite y las excepciones que lanza), 'devuelve' (qué devuelve exactamente y en qué unidades o escala, por ejemplo 'importe del descuento en euros' o 'porcentaje de descuento entre 0 y 30') y de 1 a 3 ejemplos orientativos con el formato 'llamada -> resultado'.",
+      "formula: una expresión Python de una línea que calcula el resultado usando los parámetros de la función y, si hace falta, otras funciones del sistema, por ejemplo calcular_precio_con_iva(precio_unitario_sin_iva * cantidad) o round(precio * 1.21, 2). Es obligatoria si la función usa otra del sistema: escribe la llamada exacta con los argumentos exactos. Las validaciones (ValueError) van en la descripción, no en la fórmula. Si el cálculo no cabe en una línea, déjala vacía.",
       "reglas_negocio: condiciones de negocio verificables que aparecen en el contexto (por ejemplo 'el descuento total no supera el 30%'), cada una con un id en snake_case distinto de los nombres de función y una descripción.",
       "Si datos.revision.problemas tiene elementos, la revisión de tu plan anterior frente al contexto encontró esos problemas de diseño (parámetros que faltan, unidades, contradicciones): rediseña esas funciones para resolverlos.",
       "Si datos.plan.errores tiene elementos, tu plan anterior se rechazó por esos motivos: corrígelos."
@@ -24,7 +25,8 @@
       "la firma es Python válido y empieza por el nombre de la función",
       "solo biblioteca estándar de Python",
       "máximo 6 reglas de negocio",
-      "cada función tiene 'devuelve'; si devuelve un número, indica su unidad o escala (euros, porcentaje 0-100, fracción 0-1, unidades…)"
+      "cada función tiene 'devuelve'; si devuelve un número, indica su unidad o escala (euros, porcentaje 0-100, fracción 0-1, unidades…)",
+      "si una función usa otra del sistema, su 'formula' contiene la llamada exacta en Python con los argumentos exactos"
     ],
     "output": {
       "paquete": {
@@ -63,6 +65,9 @@
                     "type": "string"
                   },
                   "devuelve": {
+                    "type": "string"
+                  },
+                  "formula": {
                     "type": "string"
                   },
                   "ejemplos": {

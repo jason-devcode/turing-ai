@@ -38,3 +38,5 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0024](0024-medicion-con-plan-fijo.md) | Medición de estrategias con plan fijo, estrategia por fact y semillas por repetición | Aceptado |
 | [0025](0025-revision-del-plan.md) | Revisión semántica del plan, función a función, que aconseja pero no bloquea | Aceptado |
 | [0026](0026-revision-desactivada-por-defecto.md) | Revisión del plan desactivada por defecto | Aceptado |
+| [0027](0027-reimplementar-desde-cero.md) | Reimplementar desde cero cuando las correcciones de la implementación no tienen efecto | Aceptado |
+| [0028](0028-formula-en-el-plan.md) | Fórmula en código en el plan cuando una función usa otras | Aceptado |

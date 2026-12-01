@@ -17,8 +17,8 @@ PLAN = {
         "nombre": "aritmetica",
         "proposito": "operaciones",
         "funciones": [
-            {"nombre": "doble", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "ejemplos": ["doble(2) -> 4"]},
-            {"nombre": "sumar", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "ejemplos": ["sumar(1, 2) -> 3"]},
+            {"nombre": "doble", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "formula": "x * 2", "ejemplos": ["doble(2) -> 4"]},
+            {"nombre": "sumar", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "formula": "a + b", "ejemplos": ["sumar(1, 2) -> 3"]},
         ],
     }],
     "reglas_negocio": [{"id": "minimo_positivo", "descripcion": "El valor debe ser positivo."}],
@@ -834,3 +834,149 @@ class H021Level2Test(unittest.TestCase):
         plan = tools.validar_plan(None, "pkg", [{"nombre": "m", "funciones": malas}], [], "", max_funciones=2)
         self.assertFalse(plan["ok"])
         self.assertIn("como máximo 2 función(es) y el plan tiene 3", plan["errores"][0])  # primero, aunque haya otros errores
+
+
+class H021Level3Test(unittest.TestCase):
+    def setUp(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        self.tools = _dev_tools()
+        self.root = Path(tempfile.mkdtemp(prefix="bc_n3_"))
+        self.ctx = ToolContext(self.root)
+        write_file(self.ctx, "tienda/__init__.py", "")
+        write_file(self.ctx, "tienda/iva.py", 'def con_iva(p: float) -> float:\n    """IVA."""\n    raise NotImplementedError\n')
+        write_file(self.ctx, "tienda/linea.py", 'def total(p: float, n: int) -> float:\n    """Total."""\n    raise NotImplementedError\n')
+        self.funciones = [
+            {"nombre": "con_iva", "archivo": "tienda/iva.py", "firma": "con_iva(p: float) -> float", "devuelve": "euros"},
+            {"nombre": "total", "archivo": "tienda/linea.py", "firma": "total(p: float, n: int) -> float", "devuelve": "euros"},
+        ]
+
+    def test_cross_module_imports_are_local_and_unused_ones_dropped(self):
+        # con_iva no usa total: el import propuesto se descarta (era la causa del ciclo en la repetición 2)
+        res = self.tools.implementar_funcion(self.ctx, "tienda/iva.py", "con_iva", "def con_iva(p: float) -> float:\n    return round(p * 1.21, 2)\n",
+                                             imports=["from tienda.linea import total"], funciones=self.funciones)
+        self.assertTrue(res["ok"], res)
+        self.assertNotIn("import", self.ctx.read_text("tienda/iva.py"))
+        res = self.tools.implementar_funcion(self.ctx, "tienda/linea.py", "total", 'def total(p: float, n: int) -> float:\n    """Total."""\n    return con_iva(p * n)\n',
+                                             funciones=self.funciones)
+        self.assertTrue(res["ok"], res)
+        texto = self.ctx.read_text("tienda/linea.py")
+        self.assertIn('    """Total."""\n    from tienda.iva import con_iva\n    return con_iva(p * n)', texto)  # dentro de la función, tras el docstring
+
+    def test_mutually_dependent_modules_do_not_create_import_cycles(self):
+        import importlib
+        import sys
+
+        self.tools.implementar_funcion(self.ctx, "tienda/iva.py", "con_iva",
+                                       "def con_iva(p: float) -> float:\n    if p < 0:\n        return total(0, 1)\n    return round(p * 1.21, 2)\n", funciones=self.funciones)
+        self.tools.implementar_funcion(self.ctx, "tienda/linea.py", "total", "def total(p: float, n: int) -> float:\n    return con_iva(p * n)\n", funciones=self.funciones)
+        sys.path.insert(0, str(self.root))
+        try:
+            linea = importlib.import_module("tienda.linea")
+            self.assertAlmostEqual(linea.total(10.0, 3), 36.3)
+        finally:
+            sys.path.remove(str(self.root))
+            for name in [m for m in sys.modules if m == "tienda" or m.startswith("tienda.")]:
+                del sys.modules[name]
+
+    def test_target_is_forced_after_two_ineffective_fixes(self):
+        t = "tests.test_linea.TestLinea.test_total"
+        impl = f"implementacion en total no arregló {t} (siguió fallando)"
+        test = f"test en TestLinea.test_total no arregló {t} (siguió fallando)"
+        self.assertEqual(self.tools.objetivo_obligado(None, [impl], t), "cualquiera")
+        self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl], t), "reimplementar")  # ADR 0027
+        reimpl = f"reimplementacion en total no arregló {t} (siguió fallando)"
+        self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl, reimpl], t), "test")
+        self.assertEqual(self.tools.objetivo_obligado(None, [test, test], t), "implementacion")
+        self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl, reimpl, test, test], t), "cualquiera")
+        self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl], "otro.test"), "cualquiera")
+        res = self.tools.aplicar_correccion(self.ctx, {"ok": True, "test": t}, "implementacion", "def total(p, n):\n    return 0\n", obligado="test")
+        self.assertFalse(res["ok"])
+        self.assertIn("ahora el objetivo debe ser 'test'", res["error"])
+
+
+class NormalizarNombresAsciiTest(unittest.TestCase):
+    def test_plain_words_are_not_rewritten(self):
+        fixed, cambios = _dev_tools().normalizar_nombres('"""Total de la línea."""\nTotal = total_línea(1)\n', {"total", "total_linea"})
+        self.assertEqual(fixed, '"""Total de la línea."""\nTotal = total_linea(1)\n')
+        self.assertEqual(cambios, ["nombre 'total_línea' → 'total_linea'"])
+
+
+
+class ReimplementarTest(unittest.TestCase):
+    def test_reimplementation_from_stub_after_two_ineffective_fixes(self):
+        class Terco(FakeDevLLM):
+            def __init__(self):
+                super().__init__(buggy_impl=True)
+                self.reimpl_inputs = []
+
+            def complete_json(self, system, user, schema):
+                datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                if "Implementa desde cero" in system:
+                    self.calls.append("reimplementar")
+                    self.reimpl_inputs.append(datos)
+                    return json.dumps({"codigo": "def doble(x: int) -> int:\n    return x * 2\n", "imports": []})
+                if "Un test falla" in system:
+                    self.calls.append("reparar")
+                    return json.dumps({"objetivo": "implementacion", "explicacion": "parche", "codigo": "def doble(x: int) -> int:\n    return x * 4\n", "imports": []})
+                return super().complete_json(system, user, schema)
+
+        llm = Terco()
+        project = Path(tempfile.mkdtemp(prefix="bc_reimpl_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        result = Engine(domain, llm=llm).run({"contexto.texto": "Un sistema de cálculos sencillos con reglas de negocio."})
+        self.assertEqual(llm.calls.count("reparar"), 2)
+        self.assertEqual(llm.calls.count("reimplementar"), 1)
+        datos = llm.reimpl_inputs[0]
+        self.assertIn("raise NotImplementedError", datos["reimplementar.stub"])  # ve el stub, no el código anterior
+        self.assertNotIn("x * 4", json.dumps(datos))
+        self.assertTrue(result.facts["pruebas.ok"])
+        self.assertEqual(result.facts["cambio.objetivo"], "reimplementacion")
+
+
+
+class FormulaEnPlanTest(unittest.TestCase):
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def _plan(self, formula_total):
+        return self.tools.validar_plan(None, "tienda", [{"nombre": "precios", "funciones": [
+            {"nombre": "con_iva", "firma": "con_iva(precio: float) -> float", "descripcion": "x", "devuelve": "importe en euros", "formula": "round(precio * 1.21, 2)"},
+            {"nombre": "total_linea", "firma": "total_linea(precio_unitario: float, cantidad: int) -> float", "descripcion": "x",
+             "devuelve": "importe en euros", "formula": formula_total},
+        ]}], [], "")
+
+    def test_valid_formula_is_kept_and_reaches_the_stub(self):
+        plan = self._plan("con_iva(precio_unitario * cantidad)")
+        self.assertTrue(plan["ok"], plan["errores"])
+        fn = plan["funciones"][1]
+        self.assertEqual(fn["formula"], "con_iva(precio_unitario * cantidad)")
+        self.assertIn("Fórmula: con_iva(precio_unitario * cantidad)", self.tools._stub(fn))
+
+    def test_invalid_formulas_are_dropped_without_rejecting_the_plan(self):
+        for formula, motivo in (("con_iva(precio * cantidad)", "['precio']"), ("math.ceil(cantidad)", "Attribute"), ("con_iva(", "no es una expresión")):
+            with self.subTest(formula=formula):
+                plan = self._plan(formula)
+                self.assertTrue(plan["ok"], plan["errores"])
+                self.assertEqual(plan["funciones"][1]["formula"], "")
+                self.assertTrue(any(motivo in n for n in plan["normalizaciones"]), plan["normalizaciones"])
+
+    def test_accented_function_names_in_formula_are_normalized(self):
+        plan = self.tools.validar_plan(None, "tienda", [{"nombre": "precios", "funciones": [
+            {"nombre": "con_iva", "firma": "con_iva(p: float) -> float", "descripcion": "x", "devuelve": "importe en euros"},
+            {"nombre": "total_línea", "firma": "total_línea(p: float, n: int) -> float", "descripcion": "x", "devuelve": "importe en euros", "formula": "con_iva(p * n)"},
+        ]}], [], "")
+        self.assertEqual(plan["funciones"][1]["formula"], "con_iva(p * n)")
+
+
+class FormulaFlechaTest(unittest.TestCase):
+    def test_formula_in_example_format_keeps_the_expression(self):
+        plan = _dev_tools().validar_plan(None, "tienda", [{"nombre": "precios", "funciones": [
+            {"nombre": "con_iva", "firma": "con_iva(p: float) -> float", "descripcion": "x", "devuelve": "importe en euros",
+             "formula": "con_iva(p) -> round(p * 1.21, 2)"},
+            {"nombre": "total_línea", "firma": "total_línea(p: float, n: int) -> float", "descripcion": "x", "devuelve": "importe en euros",
+             "formula": "total_línea(p, n) -> con_iva(p * n)"},
+        ]}], [], "")
+        self.assertTrue(plan["ok"], plan["errores"])
+        self.assertEqual([f["formula"] for f in plan["funciones"]], ["round(p * 1.21, 2)", "con_iva(p * n)"])
