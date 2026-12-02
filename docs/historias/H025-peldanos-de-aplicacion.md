@@ -92,11 +92,37 @@ Todos los peldaños forman la misma aplicación de tienda; cada contexto amplía
 - Las estructuras de datos (listas de diccionarios), la inmutabilidad («devuelve un inventario nuevo») y los errores de dominio no han roto la red.
 - Con el contexto de negocio, el planificador toma los nombres del vocabulario del dueño (`calcular_dinero_en_almacen`, `obtener_productos_agotados`): entiende igual de bien un contexto escrito como lo contaría un usuario real.
 - El escenario de uso todavía no se comprueba de forma automática; los tests siguen siendo los que escribe el LLM por función. Comprobar los escenarios es trabajo de los peldaños siguientes (desde el 8, ejecutando la aplicación).
-- [ ] Peldaño 6: persistencia del inventario en JSON (`ejemplos/n6_inventario_persistente.md`).
+- [x] Peldaño 6: persistencia del inventario en JSON (`ejemplos/n6_inventario_persistente.md`).
 
 #### Primer intento del peldaño 6 (2026-12-01): no hay plan
 
-Las repeticiones 1 y 2 terminan sin plan válido tras 3 intentos cada una (la 3 se paró). `validar_plan` rechaza `guardar_inventario(...) -> None` porque exige un «devuelve» con unidades, y la función no devuelve nada: escribe un fichero. La causa de fondo es que la red da por hecho que **toda función es pura**: el prompt del plan, el contrato «devuelve» y los tests «sin imports». Propuesta estructural: [ADR 0030](../adr/0030-nucleo-puro-y-bordes-de-entrada-salida.md) (núcleo puro y bordes de entrada y salida), pendiente de decisión.
+Las repeticiones 1 y 2 terminan sin plan válido tras 3 intentos cada una (la 3 se paró). `validar_plan` rechaza `guardar_inventario(...) -> None` porque exige un «devuelve» con unidades, y la función no devuelve nada: escribe un fichero. La causa de fondo es que la red da por hecho que **toda función es pura**: el prompt del plan, el contrato «devuelve» y los tests «sin imports». Solución estructural: [ADR 0030](../adr/0030-nucleo-puro-y-bordes-de-entrada-salida.md) (núcleo puro y bordes de entrada y salida).
+#### Cómo se superó el peldaño 6 (2026-12-01)
+
+Cada fallo se reprodujo primero como caso concreto (con el plan y la semilla de las ejecuciones reales) y se buscó la causa de fondo antes de medir. Se descartaron por el camino los intentos que resultaron ser parches (volver a escapar las cadenas, variar la semilla o añadir más reglas al prompt).
+
+| Cambio | Clase de fallo que elimina |
+|---|---|
+| [ADR 0030](../adr/0030-nucleo-puro-y-bordes-de-entrada-salida.md): funciones de `calculo` y de `entrada_salida` en el plan | La red daba por hecho que toda función es pura (el plan rechazaba `guardar(...) -> None`) |
+| Tests en un directorio de trabajo temporal aislado | Un test con una ruta fija podía sobrescribir los datos reales del proyecto |
+| Funciones sin tests registradas y contadas en la medición | La métrica daba 100 % con funciones sin probar |
+| [ADR 0031](../adr/0031-codigo-fuera-del-json.md): el código viaja como texto, con etiquetas en lenguaje natural | Doble escape del código dentro de JSON, ficheros envueltos en JSON, `datos.fn.X` / `fn.X` copiados de las claves internas |
+| El contrato de la función como única fuente de verdad de su test | Tests que exigían requisitos de otras funciones (que `guardar` validara precios) |
+| [ADR 0032](../adr/0032-formulas-verificadas-contra-ejemplos.md): las fórmulas del plan se verifican contra sus ejemplos | Plan que se contradice (fórmula frente a ejemplo); había hecho bajar el peldaño 4 al 71,4 % |
+
+#### Resultado de la escalera completa (2026-12-01, `qwen3:4b` + `qwen2.5-coder:3b`, 3 repeticiones por peldaño)
+
+Éxito = % de tests en verde × fracción de funciones con tests.
+
+| Peldaño | Éxito | Tiempo medio |
+|---|---|---|
+| 1. Una función | **100 %** | 24 s |
+| 2. Dos funciones independientes | **100 %** | 37 s |
+| 3. Una función usa a otra | **100 %** | 40 s |
+| 4. Tres funciones en dos módulos | **100 %** | 58 s |
+| 5. Inventario (estructuras de datos) | **100 %** | 110 s |
+| 6. Inventario guardado en JSON (entrada y salida) | **100 %** | 127 s |
+
 - [ ] Peldaño 7: ventas que descuentan stock y usan el núcleo de IVA.
 - [ ] Peldaño 8: CLI de la tienda y escenarios de uso comprobados ejecutándola.
 - [ ] Peldaño 9: informes; aplicación completa en varios módulos.
