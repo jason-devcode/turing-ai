@@ -248,6 +248,17 @@ def _validar_formula(formula: str, params: list[str], nombres_plan: set[str]) ->
     return None
 
 
+TIPOS_FUNCION = ("calculo", "entrada_salida")
+
+
+def _tipo_funcion(tipo: Any, efecto: str) -> str:
+    """ADR 0030: tipo de función del plan. Sin tipo válido, la presencia de 'efecto' decide."""
+    t = normalize_ident(tipo) if isinstance(tipo, str) else None
+    if t in TIPOS_FUNCION:
+        return t
+    return "entrada_salida" if efecto else "calculo"
+
+
 def validar_plan(
     ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
 ) -> dict[str, Any]:
@@ -316,6 +327,16 @@ def validar_plan(
                 continue
             devuelve = str(fn.get("devuelve") or "").strip()  # ADR 0017: contrato de retorno
             retorno = ast.unparse(node.returns) if node.returns is not None else ""
+            efecto = str(fn.get("efecto") or "").strip()
+            tipo = _tipo_funcion(fn.get("tipo"), efecto)  # ADR 0030: núcleo puro (calculo) o borde (entrada_salida)
+            if tipo == "entrada_salida" and len(efecto) < 10:
+                errores.append(f"{where} ({nombre}): es de entrada_salida y falta 'efecto': qué lee o escribe y dónde; por ejemplo 'escribe el inventario como JSON en el fichero ruta'")
+                continue
+            if tipo == "calculo" and efecto:
+                normalizaciones.append(f"{where} ({nombre}): 'efecto' descartado; las funciones de calculo no leen ni escriben fuera")
+                efecto = ""
+            if tipo == "entrada_salida" and retorno in {"", "None"} and len(devuelve) < 10:
+                devuelve = "nada (None)"
             if len(devuelve) < 10:
                 errores.append(f"{where} ({nombre}): falta 'devuelve', qué devuelve y en qué unidades; por ejemplo 'importe del descuento en euros' o 'True si la línea es válida'")
                 continue
@@ -324,6 +345,9 @@ def validar_plan(
                 continue
             firma = ast.unparse(node).split("\n")[0].removeprefix("def ").rstrip(":")
             formula = str(fn.get("formula") or "").strip().strip("`")
+            if tipo == "entrada_salida" and formula:
+                normalizaciones.append(f"{where} ({nombre}): fórmula descartada: las funciones de entrada_salida no tienen fórmula")
+                formula = ""
             if "->" in formula or "→" in formula or "=>" in formula:  # 'f(args) -> expr' (formato de los ejemplos): se queda la expresión
                 izquierda, derecha = _SEPARADORES.sub(" -> ", formula).rsplit("->", 1)
                 if re.match(r"^\s*[^\W\d]\w*\s*\(", izquierda):
@@ -341,7 +365,9 @@ def validar_plan(
                 "nombre": nombre,
                 "firma": firma,
                 "descripcion": str(fn.get("descripcion", "")),
+                "tipo": tipo,
                 "devuelve": devuelve,
+                "efecto": efecto,
                 "formula": formula,
                 "ejemplos": [str(x) for x in (fn.get("ejemplos") or []) if isinstance(x, (str, int, float))][:3],  # ADR 0023: orientativos
                 "casos": [],
@@ -402,6 +428,8 @@ def _stub(fn: dict[str, Any]) -> str:
     doc = fn["descripcion"].strip() or "Pendiente de documentar."
     if fn.get("devuelve"):
         doc += f"\n\nDevuelve: {fn['devuelve']}"
+    if fn.get("efecto"):
+        doc += f"\nEfecto: {fn['efecto']}"
     if fn.get("formula"):
         doc += f"\nFórmula: {fn['formula']}"
     if fn["ejemplos"]:
@@ -525,7 +553,9 @@ def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
     return nuevo, [f"nombre '{a}' → '{b}'" for a, b in cambios.items()]
 
 
-def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None) -> dict[str, Any]:
+def insertar_test(
+    ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None, imports: Any = None,
+) -> dict[str, Any]:
     """Valida uno o varios métodos test_* que usan la función y los inserta en la clase de test."""
     normalizaciones: list[str] = []  # ADR 0029: nombres sin definir (datos., tildes…) los detecta ruff (F821)
     tree, text, err = _normalize_code(codigo)
@@ -536,18 +566,22 @@ def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codi
         normalizaciones.append(f"{cambios} assertEqual con decimales → assertAlmostEqual(places=6)")
         tree = ast.parse(text)
     body = tree.body
-    if any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in body):  # ADR 0014: los imports sobran, se quitan
-        normalizaciones.append("imports eliminados (el fichero de tests ya los tiene)")
-        body = [n for n in body if not isinstance(n, (ast.Import, ast.ImportFrom))]
-    if len(body) == 1 and isinstance(body[0], ast.ClassDef):  # el LLM envolvió los tests en una clase
+    if len(body) - sum(isinstance(n, (ast.Import, ast.ImportFrom)) for n in body) == 1 and isinstance(
+        next(n for n in body if not isinstance(n, (ast.Import, ast.ImportFrom))), ast.ClassDef
+    ):  # el LLM envolvió los tests en una clase
         normalizaciones.append("clase envolvente eliminada")
-        body = body[0].body
+        clase_env = next(n for n in body if isinstance(n, ast.ClassDef))
+        body = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))] + clase_env.body
+    propuestos = _imports_de_lista(imports)  # ADR 0030: campo imports, como en la implementación
+    en_codigo = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    imports = _imports_estandar(propuestos + en_codigo)  # los de la biblioteca estándar van a la cabecera; ruff los valida (ADR 0029)
+    descartados = len(propuestos) + len(en_codigo) - len(imports)
+    if descartados:
+        normalizaciones.append(f"{descartados} import(s) descartados: no son de la biblioteca estándar (las funciones del plan ya están importadas) o están repetidos")
+    body = [n for n in body if not isinstance(n, (ast.Import, ast.ImportFrom))]
     lines = text.splitlines(keepends=True)
     metodos: list[ast.FunctionDef] = []
     for node in body:
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            normalizaciones.append("imports eliminados (el fichero de tests ya los tiene)")
-            continue
         if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
             return {"ok": False, "error": "devuelve solo métodos cuyo nombre empiece por test_"}
         if not node.args.args or node.args.args[0].arg != "self":
@@ -567,10 +601,45 @@ def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codi
         if f"{clase}.{m.name}" in existentes:
             return {"ok": False, "error": f"ya existe un test llamado {m.name}; usa otro nombre (por ejemplo test_{funcion}_casos)"}
     source = "\n\n".join(textwrap.dedent("".join(lines[_start(m) - 1 : m.end_lineno])) for m in metodos)
+    previo = ctx.read_text(archivo)
+    if imports:
+        imp = ensure_imports(ctx, archivo, imports)
+        if not imp["ok"]:
+            return {"ok": False, "error": imp["error"]}
     res = insert_block(ctx, archivo, source, parent=clase)
+    if not res.get("ok"):
+        ctx.safe_path(archivo).write_text(previo, encoding="utf-8")  # sin los imports de un intento rechazado
+    res["imports"] = imports
     res["metodos"] = [m.name for m in metodos]
     res["normalizaciones"] = normalizaciones
     return res
+
+
+def _imports_de_lista(lineas: Any) -> list[ast.stmt]:
+    """Nodos de import de la lista del LLM: nombres de módulo ('tempfile') o líneas import completas; el resto se ignora."""
+    nodos: list[ast.stmt] = []
+    for linea in lineas if isinstance(lineas, list) else []:
+        linea = str(linea).strip()
+        if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", linea):  # contrato: nombre de módulo ('tempfile') → 'import tempfile'
+            linea = f"import {linea}"
+        try:
+            cuerpo = ast.parse(linea).body
+        except SyntaxError:
+            continue
+        nodos += [n for n in cuerpo if isinstance(n, (ast.Import, ast.ImportFrom))]
+    return nodos
+
+
+def _imports_estandar(body: list[ast.stmt]) -> list[str]:
+    """Líneas de import de la biblioteca estándar (sin unittest, que ya está en la cabecera)."""
+    lineas: list[str] = []
+    for n in body:
+        if isinstance(n, ast.Import):
+            nombres = [a for a in n.names if a.name.split(".")[0] in sys.stdlib_module_names and a.name != "unittest"]
+            lineas += [ast.unparse(ast.Import(names=[a])) for a in nombres]
+        elif isinstance(n, ast.ImportFrom) and n.level == 0 and (n.module or "").split(".")[0] in sys.stdlib_module_names:
+            lineas.append(ast.unparse(n))
+    return list(dict.fromkeys(lineas))
 
 
 def _start(node: ast.AST) -> int:
@@ -895,7 +964,7 @@ def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[
             info.update(impl_archivo=impl_archivo, impl_bloque=ib["path"], impl_codigo=ib["content"], impl_hash=ib["hash"])
             fn = next((f for f in fns if f["nombre"] == ib["path"].split(".")[-1]), None)
             if fn:
-                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), formula=fn.get("formula", ""), ejemplos=fn["ejemplos"])
+                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), efecto=fn.get("efecto", ""), formula=fn.get("formula", ""), ejemplos=fn["ejemplos"])
     info["catalogo"] = catalogo(fns, excluir=(info.get("impl_bloque") or "").split(".")[-1] or None)
     return info
 

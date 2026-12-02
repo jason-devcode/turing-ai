@@ -92,7 +92,11 @@ Todos los peldaños forman la misma aplicación de tienda; cada contexto amplía
 - Las estructuras de datos (listas de diccionarios), la inmutabilidad («devuelve un inventario nuevo») y los errores de dominio no han roto la red.
 - Con el contexto de negocio, el planificador toma los nombres del vocabulario del dueño (`calcular_dinero_en_almacen`, `obtener_productos_agotados`): entiende igual de bien un contexto escrito como lo contaría un usuario real.
 - El escenario de uso todavía no se comprueba de forma automática; los tests siguen siendo los que escribe el LLM por función. Comprobar los escenarios es trabajo de los peldaños siguientes (desde el 8, ejecutando la aplicación).
-- [ ] Peldaño 6: persistencia del inventario en JSON.
+- [ ] Peldaño 6: persistencia del inventario en JSON (`ejemplos/n6_inventario_persistente.md`).
+
+#### Primer intento del peldaño 6 (2026-12-01): no hay plan
+
+Las repeticiones 1 y 2 terminan sin plan válido tras 3 intentos cada una (la 3 se paró). `validar_plan` rechaza `guardar_inventario(...) -> None` porque exige un «devuelve» con unidades, y la función no devuelve nada: escribe un fichero. La causa de fondo es que la red da por hecho que **toda función es pura**: el prompt del plan, el contrato «devuelve» y los tests «sin imports». Propuesta estructural: [ADR 0030](../adr/0030-nucleo-puro-y-bordes-de-entrada-salida.md) (núcleo puro y bordes de entrada y salida), pendiente de decisión.
 - [ ] Peldaño 7: ventas que descuentan stock y usan el núcleo de IVA.
 - [ ] Peldaño 8: CLI de la tienda y escenarios de uso comprobados ejecutándola.
 - [ ] Peldaño 9: informes; aplicación completa en varios módulos.

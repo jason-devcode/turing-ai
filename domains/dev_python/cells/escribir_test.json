@@ -6,8 +6,10 @@
       "Escribe los tests unittest de UNA función, como métodos de la clase datos.fn.test_clase (reciben self).",
       "La función que pruebas ya está importada en el fichero de tests. Llámala directamente por su nombre (el valor de fn.nombre), por ejemplo calcular_total(10, 2). Nunca escribas datos.fn... en el código: 'datos' solo describe la información que recibes.",
       "fn.devuelve es el contrato: qué devuelve la función y en qué unidades. Los resultados esperados de tus tests deben respetarlo exactamente.",
-      "Cuando uses un ejemplo de datos.fn.ejemplos, copia EXACTAMENTE sus argumentos y su resultado. No cambies los argumentos manteniendo el resultado: si cambias los argumentos, calcula el nuevo resultado.",
+      "Si fn.tipo es 'calculo' y usas un ejemplo de datos.fn.ejemplos, copia EXACTAMENTE sus argumentos y su resultado. No cambies los argumentos manteniendo el resultado: si cambias los argumentos, calcula el nuevo resultado.",
       "Escribe como máximo 3 métodos de test: cubre los ejemplos de datos.fn.ejemplos y, si cabe, un caso límite de la descripción. Si la descripción dice que lanza una excepción, compruébala con self.assertRaises.",
+      "Si fn.tipo es 'entrada_salida', la función lee o escribe fuera (fn.efecto). Sus ejemplos describen el efecto, pero sus rutas NO se copian: usar una ruta fija como 'tienda.json' sobrescribiría los datos reales del usuario. Cada test crea sus ficheros dentro de un directorio temporal (with tempfile.TemporaryDirectory() as tmp: ruta = os.path.join(tmp, 'datos.json')) y comprueba el efecto observable volviendo a leer los datos (con json.load o con la función de carga), no comparando el texto exacto del fichero.",
+      "codigo contiene solo los métodos test_..., sin línea class y sin import. Si necesitas módulos de la biblioteca estándar, pon sus nombres en la lista imports, por ejemplo [\"tempfile\", \"os\", \"json\"] (lista vacía si ninguno); el motor escribe los import. La función que pruebas ya está importada.",
       "Usa self.assertEqual, self.assertTrue, self.assertFalse, self.assertAlmostEqual (para decimales) o self.assertRaises.",
       "datos.plan.reglas son las reglas de negocio del sistema: los resultados esperados deben respetarlas.",
       "Si datos.escribir_test.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
@@ -17,6 +19,8 @@
       "fn.firma",
       "fn.descripcion",
       "fn.devuelve",
+      "fn.tipo",
+      "fn.efecto",
       "fn.ejemplos",
       "fn.test_clase",
       "plan.reglas",
@@ -24,8 +28,10 @@
     ],
     "rules": [
       "como máximo 3 métodos de test",
-      "solo métodos def test_...(self): sin clase, sin imports y sin setUp",
-      "los casos tomados de los ejemplos usan exactamente los mismos argumentos y el mismo resultado",
+      "codigo: solo métodos def test_...(self), sin línea class, sin import y sin setUp",
+      "imports: nombres de los módulos de la biblioteca estándar que usan los tests, por ejemplo [\"tempfile\", \"os\"] (lista vacía si ninguno)",
+      "en funciones de calculo, los casos tomados de los ejemplos usan exactamente los mismos argumentos y el mismo resultado",
+      "en funciones de entrada_salida, todas las rutas de fichero están dentro de un tempfile.TemporaryDirectory(); nunca una ruta fija",
       "los nombres de los métodos empiezan por test_ seguido del nombre de la función",
       "la función se llama directamente por su nombre: nombre(...), nunca datos.fn.nombre(...)",
       "cada método llama a la función y comprueba el resultado con self.assert...",
@@ -35,6 +41,12 @@
       "codigo": {
         "type": "string",
         "description": "métodos de test en Python"
+      },
+      "imports": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "role": "codigo"
@@ -47,7 +59,8 @@
         "clase": "{fn.test_clase}",
         "funcion": "{fn.nombre}",
         "codigo": "{escribir_test.codigo}",
-        "funciones": "{plan.funciones}"
+        "funciones": "{plan.funciones}",
+        "imports": "{escribir_test.imports}"
       },
       "as": "escribir_test.resultado"
     }

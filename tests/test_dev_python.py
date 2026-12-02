@@ -17,8 +17,8 @@ PLAN = {
         "nombre": "aritmetica",
         "proposito": "operaciones",
         "funciones": [
-            {"nombre": "doble", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "formula": "x * 2", "ejemplos": ["doble(2) -> 4"]},
-            {"nombre": "sumar", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "formula": "a + b", "ejemplos": ["sumar(1, 2) -> 3"]},
+            {"nombre": "doble", "tipo": "calculo", "efecto": "", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "formula": "x * 2", "ejemplos": ["doble(2) -> 4"]},
+            {"nombre": "sumar", "tipo": "calculo", "efecto": "", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "formula": "a + b", "ejemplos": ["sumar(1, 2) -> 3"]},
         ],
     }],
     "reglas_negocio": [{"id": "minimo_positivo", "descripcion": "El valor debe ser positivo."}],
@@ -64,7 +64,7 @@ class FakeDevLLM:
             self.calls.append("test")
             nombre = datos["fn.nombre"]
             casos = {"doble": "self.assertEqual(doble(2), 4)", "sumar": "self.assertEqual(sumar(1, 2), 3)"}
-            return json.dumps({"codigo": f"def test_{nombre}(self):\n    {casos[nombre]}\n"})
+            return json.dumps({"codigo": f"def test_{nombre}(self):\n    {casos[nombre]}\n", "imports": []})
         if "Implementa UNA función" in system:
             self.calls.append("impl")
             nombre = re.search(r"def (\w+)", datos["implementar.ctx.stub"]).group(1)
@@ -999,7 +999,7 @@ class ProgresoConObjetivoTest(unittest.TestCase):
                     self.calls.append("test")
                     datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
                     esperado = {"doble": "doble(2), 5", "sumar": "sumar(1, 2), 3"}[datos["fn.nombre"]]  # doble: test mal
-                    return json.dumps({"codigo": f"def test_{datos['fn.nombre']}(self):\n    self.assertEqual({esperado})\n"})
+                    return json.dumps({"codigo": f"def test_{datos['fn.nombre']}(self):\n    self.assertEqual({esperado})\n", "imports": []})
                 if "Implementa desde cero" in system:
                     self.calls.append("reimplementar")
                     return json.dumps({"codigo": "def doble(x: int) -> int:\n    return x * 2\n", "imports": []})
@@ -1069,3 +1069,85 @@ class ErroresDeSintaxisTest(unittest.TestCase):
         tools = _dev_tools()
         _, _, err = tools._normalize_code("def test_a(self):\n    self.assertEqual(x, '[\n    1]')\n")
         self.assertIn("`self.assertEqual(x, '[`", err)
+
+
+class NucleoYBordesTest(unittest.TestCase):
+    """ADR 0030: funciones de calculo (núcleo puro) y de entrada_salida (bordes)."""
+
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def _plan(self, **fn):
+        base = {"nombre": "guardar", "firma": "guardar(ruta: str, datos: list) -> None", "descripcion": "x",
+                "devuelve": "", "ejemplos": ["guardar y cargar devuelve lo mismo"]}
+        base.update(fn)
+        return self.tools.validar_plan(None, paquete="tienda", modulos=[{"nombre": "almacen", "funciones": [base]}])
+
+    def test_io_function_needs_effect_but_not_a_return_value(self):
+        sin_efecto = self._plan(tipo="entrada_salida")
+        self.assertIn("falta 'efecto'", sin_efecto["errores"][0])
+        ok = self._plan(tipo="entrada_salida", efecto="escribe los datos como JSON en el fichero ruta", formula="json.dump(datos)")
+        self.assertTrue(ok["ok"], ok["errores"])
+        fn = ok["funciones"][0]
+        self.assertEqual((fn["tipo"], fn["devuelve"], fn["formula"]), ("entrada_salida", "nada (None)", ""))
+        self.assertEqual(fn["efecto"], "escribe los datos como JSON en el fichero ruta")
+
+    def test_type_is_inferred_from_effect_and_calculation_keeps_return_contract(self):
+        self.assertEqual(self._plan(efecto="escribe los datos en el fichero ruta")["funciones"][0]["tipo"], "entrada_salida")
+        calculo = self._plan(tipo="cálculo")
+        self.assertIn("falta 'devuelve'", calculo["errores"][0])  # el contrato de retorno se mantiene en el núcleo
+        ok = self._plan(tipo="calculo", firma="total(xs: list) -> float", nombre="total", devuelve="total en euros", efecto="ninguno")
+        self.assertTrue(ok["ok"], ok["errores"])
+        self.assertEqual(ok["funciones"][0]["efecto"], "")
+
+    def test_stub_documents_the_effect(self):
+        fn = self._plan(tipo="entrada_salida", efecto="escribe los datos como JSON en el fichero ruta")["funciones"][0]
+        self.assertIn("Efecto: escribe los datos como JSON", self.tools._stub(fn))
+
+    def test_llm_tests_keep_standard_library_imports_in_the_header(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_io_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/almacen.py", "import json\n\n\ndef guardar(ruta, datos):\n    with open(ruta, 'w') as f:\n        json.dump(datos, f)\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_almacen.py", "import unittest\n\nfrom pkg.almacen import guardar\n\n\nclass TestAlmacen(unittest.TestCase):\n    pass\n")
+        codigo = (
+            "import os\nimport tempfile\nimport json\nfrom pkg.almacen import guardar\n\n"
+            "def test_guardar_escribe_json(self):\n"
+            "    with tempfile.TemporaryDirectory() as tmp:\n"
+            "        ruta = os.path.join(tmp, 'd.json')\n"
+            "        guardar(ruta, [1])\n"
+            "        with open(ruta) as f:\n"
+            "            self.assertEqual(json.load(f), [1])\n"
+        )
+        res = self.tools.insertar_test(ctx, "tests/test_almacen.py", "TestAlmacen", "guardar", codigo)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["imports"], ["import os", "import tempfile", "import json"])
+        texto = ctx.read_text("tests/test_almacen.py")
+        self.assertLess(texto.index("import tempfile"), texto.index("class TestAlmacen"))
+        self.assertEqual(texto.count("from pkg.almacen import guardar"), 1)  # el del plan no se duplica
+
+    def test_rejected_test_does_not_leave_its_imports(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_io2_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def f(x):\n    return x\n")
+        write_file(ctx, "tests/__init__.py", "")
+        previo = "import unittest\n\nfrom pkg.m import f\n\n\nclass TestM(unittest.TestCase):\n    pass\n"
+        write_file(ctx, "tests/test_m.py", previo)
+        codigo = "import os\n\ndef test_f(self):\n    self.assertEqual(f(os.sep), no_existe)\n"  # F821: no_existe
+        res = self.tools.insertar_test(ctx, "tests/test_m.py", "TestM", "f", codigo)
+        self.assertFalse(res["ok"])
+        self.assertIn("F821", res["error"])
+        self.assertEqual(ctx.read_text("tests/test_m.py"), previo)
+
+
+class ImportsDeTestsTest(unittest.TestCase):
+    def test_imports_accept_module_names(self):
+        tools = _dev_tools()
+        nodos = tools._imports_de_lista(["tempfile", "os.path", "import json", "from pathlib import Path", "no es un import"])
+        self.assertEqual(tools._imports_estandar(nodos), ["import tempfile", "import os.path", "import json", "from pathlib import Path"])
