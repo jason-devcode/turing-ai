@@ -1151,3 +1151,21 @@ class ImportsDeTestsTest(unittest.TestCase):
         tools = _dev_tools()
         nodos = tools._imports_de_lista(["tempfile", "os.path", "import json", "from pathlib import Path", "no es un import"])
         self.assertEqual(tools._imports_estandar(nodos), ["import tempfile", "import os.path", "import json", "from pathlib import Path"])
+
+
+class FuncionesSinTestsTest(unittest.TestCase):
+    def test_function_without_tests_is_reported_not_hidden(self):
+        class SinTestsDoble(FakeDevLLM):
+            def complete_json(self, system, user, schema):
+                datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                if "tests unittest de UNA función" in system and datos["fn.nombre"] == "doble":
+                    self.calls.append("test")
+                    return json.dumps({"codigo": "class X:\n\ndef test_doble(self):\n    pass\n", "imports": []})  # no compila
+                return super().complete_json(system, user, schema)
+
+        project = Path(tempfile.mkdtemp(prefix="bc_sintests_")) / "proyecto"
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
+        result = Engine(domain, llm=SinTestsDoble()).run({"contexto.texto": "Un sistema de cálculos sencillos con reglas de negocio."})
+        self.assertEqual(result.facts["tests.sin_tests"], ["doble"])
+        self.assertEqual(result.facts["tests.escritos"], 1)
+        self.assertIn("SIN TESTS: ['doble']", result.report())

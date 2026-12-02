@@ -1,0 +1,7 @@
+{
+  "id": "registrar_sin_tests",
+  "description": "Una función sin tests no está probada: se registra para que el resultado y la medición lo muestren (no se oculta).",
+  "writes": {
+    "tests.sin_tests": "get('tests.sin_tests', []) + [fn.nombre]"
+  }
+}

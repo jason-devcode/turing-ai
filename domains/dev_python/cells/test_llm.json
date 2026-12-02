@@ -13,6 +13,10 @@
     {
       "when": "get('escribir_test.resultado.ok', false)",
       "next": "contar_test"
+    },
+    {
+      "when": "not get('escribir_test.resultado.ok', false)",
+      "next": "registrar_sin_tests"
     }
   ]
 }

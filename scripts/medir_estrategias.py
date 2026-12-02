@@ -82,7 +82,9 @@ def tabla(plan: dict[str, Any] | None, resumenes: dict[str, dict[str, Any]], fil
     lineas = [
         cabecera,
         "",
-        "| Estrategia | Ejecuciones | Tests en verde (media) | Mín. | Máx. | Desv. | Funciones con tests | Llamadas LLM | Tiempo medio | Atascos | Errores |",
+        "Éxito = % de tests en verde × fracción de funciones con tests (una función sin tests cuenta como no probada).",
+        "",
+        "| Estrategia | Ejecuciones | Éxito (media) | Mín. | Máx. | Desv. | Funciones con tests | Llamadas LLM | Tiempo medio | Atascos | Errores |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for est, r in resumenes.items():
@@ -91,11 +93,11 @@ def tabla(plan: dict[str, Any] | None, resumenes: dict[str, dict[str, Any]], fil
             f"{r['funciones_con_tests']} | {r['llamadas_medias']} | {r['tiempo_medio_s']} s | {r['atascos']} | {r['errores']} |"
         )
     lineas += ["", "Detalle por ejecución:", "",
-               "| Variante | Repetición | Semilla | Funciones | Intentos de plan | Problemas de revisión | Tests en verde | % | Tiempo |",
-               "|---|---|---|---|---|---|---|---|---|"]
+               "| Variante | Repetición | Semilla | Funciones | Con tests | Intentos de plan | Problemas de revisión | Tests en verde | Éxito | Tiempo |",
+               "|---|---|---|---|---|---|---|---|---|---|"]
     for est, fs in filas.items():
         for f in fs:
-            lineas.append(f"| `{est}` | {f['repeticion']} | {f['semilla']} | {f['funciones']} | {f.get('intentos_plan', '—')} | "
+            lineas.append(f"| `{est}` | {f['repeticion']} | {f['semilla']} | {f['funciones']} | {f['tests_escritos'] or 0} | {f.get('intentos_plan', '—')} | "
                           f"{f.get('problemas_revision', '—')} | {f['tests']} | {f['pct']} % | {f['tiempo_s']} s |")
     return "\n".join(lineas)
 
@@ -164,15 +166,19 @@ def main() -> int:
             )
             m = metrics(result, time.monotonic() - inicio)
             pasan, total = (int(x) for x in m["tests"].split("/"))
+            cobertura = (m["tests_escritos"] or 0) / m["funciones"] if m["funciones"] else 0.0
             fila = {
                 **m, "estrategia": nombre, "repeticion": r, "semilla": seed,
-                "pct": round(100 * pasan / total, 1) if total else 0.0,
+                # éxito efectivo: una función sin tests cuenta como no probada (no se puede dar por buena)
+                "pct": round(100 * pasan / total * cobertura, 1) if total else 0.0,
+                "pct_verde": round(100 * pasan / total, 1) if total else 0.0,
                 "intentos_plan": result.facts.get("fase_plan.loop.iteraciones"),
                 "problemas_revision": len(result.facts.get("revision.problemas") or []),
             }
             filas[nombre].append(fila)
             (out / nombre / f"r{r}.json").write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-            print(f"== [{nombre}] r{r}: {m['tests']} tests en verde ({fila['pct']} %), {m['funciones']} funciones, "
+            print(f"== [{nombre}] r{r}: {m['tests']} tests en verde, {m['tests_escritos'] or 0}/{m['funciones']} funciones con tests"
+                  f"{' (sin tests: ' + ', '.join(m['sin_tests']) + ')' if m['sin_tests'] else ''}: éxito {fila['pct']} %, "
                   f"{fila['intentos_plan'] or '-'} intentos de plan, en {m['tiempo_s']} s", flush=True)
 
     resumenes = {e: resumen(fs) for e, fs in filas.items() if fs}

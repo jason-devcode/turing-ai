@@ -1,7 +1,7 @@
 {
   "id": "fase_tests",
   "description": "Tests primero: escribe los tests de cada función antes de implementarla.",
-  "writes": { "tests.escritos": "0" },
+  "writes": { "tests.escritos": "0", "tests.sin_tests": "[]" },
   "foreach": { "in": "plan.funciones", "as": "fn", "body": "test_funcion" },
-  "conclusion": "Tests escritos para {tests.escritos} de {len(plan.funciones)} funciones."
+  "conclusion": "Tests escritos para {tests.escritos} de {len(plan.funciones)} funciones{('; SIN TESTS: ' + str(tests.sin_tests)) if len(get('tests.sin_tests', [])) > 0 else ''}."
 }
