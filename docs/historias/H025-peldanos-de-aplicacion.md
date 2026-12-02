@@ -123,7 +123,14 @@ Cada fallo se reprodujo primero como caso concreto (con el plan y la semilla de 
 | 5. Inventario (estructuras de datos) | **100 %** | 110 s |
 | 6. Inventario guardado en JSON (entrada y salida) | **100 %** | 127 s |
 
-- [ ] Peldaño 7: ventas que descuentan stock y usan el núcleo de IVA.
+- [x] Peldaño 7: ventas que descuentan stock y usan el núcleo de IVA (`ejemplos/n7_ventas.md`).
+
+#### Resultado del peldaño 7 (2026-12-01, 3 repeticiones, `limites.funciones=4`)
+
+- **100 % en las 3 repeticiones** (10/10 tests, 4/4 funciones con tests, plan al primer intento, 129–189 s). Tres módulos (`impuestos`, `inventario` y `ventas`); `vender` usa la consulta de `inventario` y el total de línea, que usa el IVA de `impuestos`.
+- **Comprobado además con el escenario del usuario**, ejecutado a mano contra el código generado: vender 2 mesas y 1 silla cobra 133,1 € y deja 1 mesa y 3 sillas; no se modifica el inventario recibido; pedir 2 mesas con 1 en stock se rechaza sin cambiar nada; una venta a medias (A1 válido + Z9 inexistente) se rechaza sin cambiar nada. Se cumple todo en las 3 repeticiones.
+- **Por qué se comprueba el escenario aparte:** en el peldaño 6, con un 100 % en los tests, `agregar_producto` modificaba el inventario recibido (el contexto pedía uno nuevo) y ningún test del modelo lo detectaba. Los tests del modelo no cubren todo el contrato. A partir del peldaño 8, esta comprobación de escenarios la hará la red de forma automática, con los escenarios del contexto como fuente de verdad.
+- **Observación del plan:** en las 3 repeticiones el planificador clasificó `vender` como `entrada_salida` cuando es de cálculo. Esta vez no ha tenido consecuencias (no hay fórmula de una línea posible), pero muestra que el tipo de función también lo decide el modelo y puede equivocarse.
 - [ ] Peldaño 8: CLI de la tienda y escenarios de uso comprobados ejecutándola.
 - [ ] Peldaño 9: informes; aplicación completa en varios módulos.
 - [ ] Peldaño 10: API HTTP (FastAPI o Flask) con su entorno virtual y su `requirements.txt`.
