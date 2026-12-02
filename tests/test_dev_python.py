@@ -1202,3 +1202,38 @@ class LlamadaComoAtributoTest(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("F821", res["error"])
         self.assertIn("fn", res["error"])
+
+
+class FormulasVerificadasTest(unittest.TestCase):
+    """ADR 0032: la fórmula que contradice sus ejemplos se descarta (los ejemplos del contexto mandan)."""
+
+    def _plan(self, formula_linea):
+        return _dev_tools().validar_plan(None, paquete="tienda", modulos=[
+            {"nombre": "impuestos", "funciones": [
+                {"nombre": "precio_con_iva", "tipo": "calculo", "firma": "precio_con_iva(precio: float) -> float",
+                 "descripcion": "x", "devuelve": "precio con IVA en euros", "formula": "round(precio * 1.21, 2)",
+                 "ejemplos": ["precio_con_iva(100) -> 121.0", "precio_con_iva(-1) -> ValueError"]}]},
+            {"nombre": "pedidos", "funciones": [
+                {"nombre": "total_linea", "tipo": "calculo", "firma": "total_linea(precio: float, cantidad: int) -> float",
+                 "descripcion": "x", "devuelve": "total de la línea en euros", "formula": formula_linea,
+                 "ejemplos": ["total_linea(10, 3) -> 36.3", "total_linea(2.50, 4) -> 12.1"]}]},
+        ])
+
+    def test_formula_that_contradicts_its_example_is_rejected(self):
+        res = self._plan("round(precio_con_iva(precio) * cantidad, 2)")  # IVA por unidad: 2.50 × 4 da 12.08
+        self.assertTrue(res["ok"], res["errores"])  # no se bloquea el plan: la fórmula se descarta
+        linea = next(f for f in res["funciones"] if f["nombre"] == "total_linea")
+        self.assertEqual(linea["formula"], "")
+        self.assertTrue(any("da 12.08 para total_linea(2.5, 4), pero su ejemplo dice 12.1" in n for n in res["normalizaciones"]))
+
+    def test_coherent_formula_is_accepted(self):
+        res = self._plan("precio_con_iva(precio * cantidad)")
+        self.assertTrue(res["ok"], res["errores"])
+
+    def test_examples_that_cannot_be_evaluated_never_reject(self):
+        tools = _dev_tools()
+        fns = [{"nombre": "f", "modulo": "m", "tipo": "calculo", "firma": "f(x: float) -> float", "formula": "g(x) * 2",
+                "ejemplos": ["f(1) -> 99", "f(-1) -> ValueError"]},
+               {"nombre": "g", "modulo": "m", "tipo": "calculo", "firma": "g(x: float) -> float", "formula": "",
+                "ejemplos": []}]
+        self.assertEqual(tools._verificar_formulas(fns), [])  # g no tiene fórmula: f no es verificable

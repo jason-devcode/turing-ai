@@ -248,6 +248,75 @@ def _validar_formula(formula: str, params: list[str], nombres_plan: set[str]) ->
     return None
 
 
+class _NoVerificable(Exception):
+    """El ejemplo no se puede evaluar (función sin fórmula, ciclo…): no se comprueba, nunca se rechaza por ello."""
+
+
+_BASICAS = {n: getattr(__import__("builtins"), n) for n in _FUNCIONES_FORMULA}
+
+
+def _verificar_formulas(funciones: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str]]:
+    """ADR 0032: evalúa la fórmula de cada función con los ejemplos de esa función. Las llamadas a otras funciones del
+    plan se evalúan con sus propias fórmulas. Devuelve (función, motivo) de cada fórmula que contradice un ejemplo."""
+    formulas: dict[str, tuple[list[str], str]] = {}
+    nodos: dict[str, ast.FunctionDef] = {}
+    for fn in funciones:
+        nodo, _ = _parse_signature(fn["firma"])
+        if nodo is None:
+            continue
+        nodos[fn["nombre"]] = nodo
+        if fn.get("tipo") == "calculo" and fn.get("formula"):
+            formulas[fn["nombre"]] = (_arg_names(nodo), fn["formula"])
+
+    def llamar(nombre: str, args: tuple[Any, ...], kwargs: dict[str, Any], pila: tuple[str, ...]) -> Any:
+        if nombre not in formulas or nombre in pila:
+            raise _NoVerificable(nombre)
+        params, formula = formulas[nombre]
+        if len(args) > len(params) or set(kwargs) - set(params):
+            raise _NoVerificable(nombre)
+        entorno: dict[str, Any] = dict(_BASICAS)
+        entorno.update({otra: (lambda *a, _n=otra, **k: llamar(_n, a, k, pila + (nombre,))) for otra in nodos})
+        entorno.update(zip(params, args))
+        entorno.update(kwargs)
+        if set(params) - set(entorno):
+            raise _NoVerificable(nombre)  # faltan argumentos (valores por defecto no evaluables aquí)
+        # Seguro: _validar_formula ya rechazó atributos, lambdas, comprensiones y nombres no permitidos.
+        return eval(compile(ast.parse(formula, mode="eval"), "<formula>", "eval"), {"__builtins__": {}}, entorno)
+
+    errores: list[tuple[dict[str, Any], str]] = []
+    for fn in funciones:
+        nombre = fn["nombre"]
+        if nombre not in formulas:
+            continue
+        for texto in fn.get("ejemplos") or []:
+            caso, err = parse_ejemplo(texto, nombre, nodos[nombre])
+            if err or caso is None or "esperado" not in caso:
+                continue  # ejemplos de excepciones o no literales: no se comprueban
+            call = ast.parse(caso["llamada"], mode="eval").body
+            args = tuple(ast.literal_eval(a) for a in call.args)
+            kwargs = {k.arg: ast.literal_eval(k.value) for k in call.keywords if k.arg}
+            try:
+                obtenido = llamar(nombre, args, kwargs, ())
+            except _NoVerificable:
+                continue
+            except Exception:  # noqa: BLE001 — p. ej. TypeError con argumentos raros: no verificable
+                continue
+            if not _coincide(obtenido, caso["esperado"]):
+                errores.append((fn, f"'{fn['formula']}' da {obtenido!r} para {caso['llamada']}, pero su ejemplo dice "
+                                    f"{caso['esperado']!r} (los ejemplos, que vienen del contexto, mandan)"))
+                break
+    return errores
+
+
+def _coincide(obtenido: Any, esperado: Any) -> bool:
+    """Igualdad con tolerancia de medio céntimo para decimales (las fórmulas pueden no redondear, ADR 0020)."""
+    if isinstance(obtenido, (int, float)) and isinstance(esperado, (int, float)) and not isinstance(obtenido, bool):
+        return abs(obtenido - esperado) <= 0.006
+    if isinstance(obtenido, (list, tuple)) and isinstance(esperado, (list, tuple)):
+        return len(obtenido) == len(esperado) and all(_coincide(a, b) for a, b in zip(obtenido, esperado))
+    return obtenido == esperado
+
+
 TIPOS_FUNCION = ("calculo", "entrada_salida")
 
 
@@ -375,6 +444,10 @@ def validar_plan(
                 "test_archivo": f"tests/test_{nombre_mod}.py",
                 "test_clase": f"Test{_camel(nombre_mod)}",
             })
+
+    for fn, motivo in _verificar_formulas(funciones):  # ADR 0032: la fórmula que contradice sus ejemplos se descarta
+        normalizaciones.append(f"{fn['modulo']}.{fn['nombre']}: fórmula descartada: {motivo}")
+        fn["formula"] = ""
 
     reglas_ok: list[dict[str, str]] = []
     if reglas is None:
