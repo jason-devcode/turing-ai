@@ -41,4 +41,5 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0027](0027-reimplementar-desde-cero.md) | Reimplementar desde cero cuando las correcciones de la implementación no tienen efecto | Aceptado |
 | [0028](0028-formula-en-el-plan.md) | Fórmula en código en el plan cuando una función usa otras | Aceptado |
 | [0029](0029-validacion-con-herramientas-estandar.md) | Validación del código con herramientas estándar (ruff + importación) en lugar de normalizadores a medida | Aceptado |
-| [0030](0030-nucleo-puro-y-bordes-de-entrada-salida.md) | Núcleo puro y bordes de entrada y salida en el plan | Propuesto |
+| [0030](0030-nucleo-puro-y-bordes-de-entrada-salida.md) | Núcleo puro y bordes de entrada y salida en el plan | Aceptado |
+| [0031](0031-codigo-fuera-del-json.md) | El código del LLM viaja como texto, no dentro de JSON | Aceptado |

@@ -553,9 +553,7 @@ def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
     return nuevo, [f"nombre '{a}' → '{b}'" for a, b in cambios.items()]
 
 
-def insertar_test(
-    ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None, imports: Any = None,
-) -> dict[str, Any]:
+def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None) -> dict[str, Any]:
     """Valida uno o varios métodos test_* que usan la función y los inserta en la clase de test."""
     normalizaciones: list[str] = []  # ADR 0029: nombres sin definir (datos., tildes…) los detecta ruff (F821)
     tree, text, err = _normalize_code(codigo)
@@ -565,20 +563,13 @@ def insertar_test(
     if cambios:
         normalizaciones.append(f"{cambios} assertEqual con decimales → assertAlmostEqual(places=6)")
         tree = ast.parse(text)
-    body = tree.body
-    if len(body) - sum(isinstance(n, (ast.Import, ast.ImportFrom)) for n in body) == 1 and isinstance(
-        next(n for n in body if not isinstance(n, (ast.Import, ast.ImportFrom))), ast.ClassDef
-    ):  # el LLM envolvió los tests en una clase
+    en_codigo, body, envuelto = _bloque_de_tests(tree)
+    if envuelto:
         normalizaciones.append("clase envolvente eliminada")
-        clase_env = next(n for n in body if isinstance(n, ast.ClassDef))
-        body = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))] + clase_env.body
-    propuestos = _imports_de_lista(imports)  # ADR 0030: campo imports, como en la implementación
-    en_codigo = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))]
-    imports = _imports_estandar(propuestos + en_codigo)  # los de la biblioteca estándar van a la cabecera; ruff los valida (ADR 0029)
-    descartados = len(propuestos) + len(en_codigo) - len(imports)
+    imports = _imports_estandar(en_codigo)  # ADR 0030/0031: los de la biblioteca estándar van a la cabecera; ruff los valida (ADR 0029)
+    descartados = len(en_codigo) - len(imports)
     if descartados:
         normalizaciones.append(f"{descartados} import(s) descartados: no son de la biblioteca estándar (las funciones del plan ya están importadas) o están repetidos")
-    body = [n for n in body if not isinstance(n, (ast.Import, ast.ImportFrom))]
     lines = text.splitlines(keepends=True)
     metodos: list[ast.FunctionDef] = []
     for node in body:
@@ -592,7 +583,9 @@ def insertar_test(
     if len(metodos) > MAX_TESTS_POR_FUNCION:  # ADR 0015: salida acotada, la impone la herramienta
         normalizaciones.append(f"se conservan los {MAX_TESTS_POR_FUNCION} primeros tests de {len(metodos)}")
         metodos = metodos[:MAX_TESTS_POR_FUNCION]
-    if not any(isinstance(n, ast.Name) and n.id == funcion for m in metodos for n in ast.walk(m)):
+    # Si la llama como atributo (fn.X, datos.X), ruff da el error exacto (F821 Undefined name 'fn'), ADR 0029.
+    if not any((isinstance(n, ast.Name) and n.id == funcion) or (isinstance(n, ast.Attribute) and n.attr == funcion)
+               for m in metodos for n in ast.walk(m)):
         return {"ok": False, "error": f"los tests deben llamar a {funcion}(...)"}
     if not any(isinstance(n, ast.Attribute) and n.attr.startswith("assert") for m in metodos for n in ast.walk(m)):
         return {"ok": False, "error": "los tests deben usar self.assert... para comprobar resultados"}
@@ -615,19 +608,21 @@ def insertar_test(
     return res
 
 
-def _imports_de_lista(lineas: Any) -> list[ast.stmt]:
-    """Nodos de import de la lista del LLM: nombres de módulo ('tempfile') o líneas import completas; el resto se ignora."""
-    nodos: list[ast.stmt] = []
-    for linea in lineas if isinstance(lineas, list) else []:
-        linea = str(linea).strip()
-        if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", linea):  # contrato: nombre de módulo ('tempfile') → 'import tempfile'
-            linea = f"import {linea}"
-        try:
-            cuerpo = ast.parse(linea).body
-        except SyntaxError:
-            continue
-        nodos += [n for n in cuerpo if isinstance(n, (ast.Import, ast.ImportFrom))]
-    return nodos
+def _bloque_de_tests(tree: ast.Module) -> tuple[list[ast.stmt], list[ast.stmt], bool]:
+    """ADR 0031: un bloque de tests en formato natural (un módulo de tests estándar: imports, los métodos sueltos o
+    dentro de una clase TestCase y el `if __name__ == "__main__"` final). Devuelve (imports, métodos, venía en clase).
+    Lo usan la inserción y la corrección de tests: un solo contrato."""
+    nodos = [n for n in tree.body if not _es_main(n)]  # el fichero de tests ya tiene su main
+    imports = [n for n in nodos if isinstance(n, (ast.Import, ast.ImportFrom))]
+    resto = [n for n in nodos if not isinstance(n, (ast.Import, ast.ImportFrom))]
+    if len(resto) == 1 and isinstance(resto[0], ast.ClassDef):
+        return imports, resto[0].body, True
+    return imports, resto, False
+
+
+def _es_main(nodo: ast.stmt) -> bool:
+    """`if __name__ == "__main__": ...`"""
+    return isinstance(nodo, ast.If) and "__name__" in ast.unparse(nodo.test) and "__main__" in ast.unparse(nodo.test)
 
 
 def _imports_estandar(body: list[ast.stmt]) -> list[str]:
@@ -1077,13 +1072,21 @@ def aplicar_correccion(
         nombre = info["test_bloque"].split(".")[-1]
         if _TEST_DEL_PLAN.search(nombre):  # ADR 0019: los tests del plan no se tocan
             return {"ok": False, "error": f"{nombre} sale de los ejemplos del plan y no se puede modificar: corrige la implementación"}
-        body = tree.body[0].body if len(tree.body) == 1 and isinstance(tree.body[0], ast.ClassDef) else tree.body
+        en_codigo, body, _ = _bloque_de_tests(tree)
         defs = [n for n in body if isinstance(n, ast.FunctionDef) and n.name == nombre]
         if len(defs) != 1:
-            return {"ok": False, "error": f"devuelve solo el método {nombre} corregido"}
+            return {"ok": False, "error": f"el código debe contener el método {nombre} corregido (una sola vez)"}
         lines = text.splitlines(keepends=True)
         source = textwrap.dedent("".join(lines[_start(defs[0]) - 1 : defs[0].end_lineno]))
+        previo = ctx.read_text(info["test_archivo"])
+        imports = _imports_estandar(en_codigo)  # como en la inserción: a la cabecera, validados por ruff
+        if imports:
+            imp = ensure_imports(ctx, info["test_archivo"], imports)
+            if not imp["ok"]:
+                return {"ok": False, "error": f"imports: {imp['error']}"}
         res = replace_block(ctx, info["test_archivo"], info["test_bloque"], source, expected_hash=info["test_hash"])
+        if not res["ok"]:
+            ctx.safe_path(info["test_archivo"]).write_text(previo, encoding="utf-8")
         res.update(archivo=info["test_archivo"], objetivo="test", test=info.get("test"), normalizaciones=normalizaciones)
         return res
     return {"ok": False, "error": f"objetivo debe ser 'implementacion' o 'test', no {objetivo!r}"}

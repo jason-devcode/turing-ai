@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import urllib.error
 import urllib.request
@@ -21,6 +22,9 @@ class LLMClient(Protocol):
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
         """Devuelve el texto bruto de la respuesta (se espera JSON)."""
 
+    def complete_text(self, system: str, user: str) -> str:
+        """Devuelve el texto bruto de la respuesta, sin formato impuesto (ADR 0031: código como texto)."""
+
 
 @dataclass
 class OllamaClient:
@@ -35,17 +39,24 @@ class OllamaClient:
     think: bool = False
 
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
+        return self._chat(system, user, schema)
+
+    def complete_text(self, system: str, user: str) -> str:
+        return self._chat(system, user, None)
+
+    def _chat(self, system: str, user: str, schema: dict[str, Any] | None) -> str:
         options: dict[str, Any] = {"temperature": self.temperature, "num_predict": self.max_tokens}
         if self.seed is not None:
             options["seed"] = self.seed
-        body = {
+        body: dict[str, Any] = {
             "model": self.model,
             "stream": False,
-            "format": schema,  # salida estructurada de Ollama
             "think": self.think,
             "options": options,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
+        if schema is not None:
+            body["format"] = schema  # salida estructurada de Ollama
         req = urllib.request.Request(
             self.url,
             data=json.dumps(body).encode("utf-8"),
@@ -138,6 +149,7 @@ _TYPE_CHECKS = {
     "array": lambda v: isinstance(v, list),
     "object": lambda v: isinstance(v, dict),
     "null": lambda v: v is None,
+    "code": lambda v: isinstance(v, str) and bool(v.strip()),  # ADR 0031: bloque de código (texto)
 }
 
 
@@ -206,6 +218,9 @@ def interpret(
     if cached is not None:
         return Interpretation(cached, "cache", 0, [])
 
+    campo_codigo = codigo_de_salida(spec.output)
+    if campo_codigo:
+        return _interpret_text(cell_id, spec, inputs, schema, campo_codigo, client, cache, cache_key)
     system = (
         "Eres una célula de interpretación dentro de una red de células contextuales.\n"
         "Tu única tarea es la indicada en INSTRUCCIONES, usando solo los DATOS recibidos.\n"
@@ -230,6 +245,128 @@ def interpret(
             errors = [f"$: no es JSON válido: {raw[:200]}"]
             continue
         errors = validate(value, schema)
+        if not errors:
+            cache.put(cache_key, value, {"cell": cell_id, "model": client.model, "inputs": inputs})
+            return Interpretation(value, "llm", attempt, [])
+    return Interpretation(None, "error", spec.max_retries + 1, errors)
+
+
+# --- ADR 0031: el código viaja como texto, no dentro de JSON -------------------------------
+
+_BLOQUE = re.compile(r"```[ \t]*([\w+-]*)[ \t]*\n(.*?)```", re.S)
+_LINEA_CAMPO = re.compile(r"^\s*[-*]?\s*\**([A-Za-z_]\w*)\**\s*:\s*(.*?)\s*$")
+
+
+def codigo_de_salida(output: Mapping[str, dict[str, Any]]) -> str | None:
+    """Nombre del campo de salida de tipo 'code', si la célula tiene uno."""
+    return next((k for k, v in output.items() if isinstance(v, dict) and v.get("type") == "code"), None)
+
+
+def _describir_campo(nombre: str, schema: Mapping[str, Any]) -> str:
+    if "enum" in schema:
+        return f"{nombre}: uno de {' | '.join(map(str, schema['enum']))}"
+    return f"{nombre}: {schema.get('description') or schema.get('type', 'texto')} (en una sola línea)"
+
+
+def _formato_texto(output: Mapping[str, dict[str, Any]], campo_codigo: str) -> str:
+    lenguaje = output[campo_codigo].get("language", "python")
+    metadatos = [k for k in output if k != campo_codigo]
+    partes = ["FORMATO DE RESPUESTA (texto, no JSON):"]
+    if metadatos:
+        partes.append("Primero, una línea por cada uno de estos campos, con la forma 'campo: valor':")
+        partes += [f"- {_describir_campo(k, output[k])}" for k in metadatos]
+        partes.append(f"Después, un único bloque ```{lenguaje} con el código ({campo_codigo}).")
+    else:
+        partes.append(f"Solo un bloque ```{lenguaje} con el código ({campo_codigo}), sin JSON.")
+    return "\n".join(partes)
+
+
+def _valor(texto: str, schema: Mapping[str, Any]) -> Any:
+    tipos = schema.get("type") if isinstance(schema.get("type"), list) else [schema.get("type")]
+    texto = texto.strip().strip("`'\"")
+    if "boolean" in tipos and texto.lower() in {"true", "false", "sí", "si", "no"}:
+        return texto.lower() in {"true", "sí", "si"}
+    if ("number" in tipos or "integer" in tipos) and re.fullmatch(r"-?\d+(\.\d+)?", texto):
+        return int(texto) if "integer" in tipos and "." not in texto else float(texto)
+    return texto
+
+
+def parse_text_response(raw: str, output: Mapping[str, dict[str, Any]], campo_codigo: str) -> tuple[dict[str, Any], list[str]]:
+    """Separa los metadatos ('campo: valor') del bloque de código. Devuelve (valor, errores)."""
+    m = _BLOQUE.search(raw)
+    if not m:
+        return {}, [f"$.{campo_codigo}: falta el bloque de código (```{output[campo_codigo].get('language', 'python')} ... ```)"]
+    value: dict[str, Any] = {campo_codigo: m.group(2).strip("\n") + "\n"}
+    for linea in raw[: m.start()].splitlines():
+        lm = _LINEA_CAMPO.match(linea)
+        if lm and lm.group(1) in output and lm.group(1) != campo_codigo and lm.group(1) not in value:
+            value[lm.group(1)] = _valor(lm.group(2), output[lm.group(1)])
+    return value, []
+
+
+def etiquetas(claves: list[str]) -> dict[str, str]:
+    """Etiqueta legible de cada clave de fact: su último segmento ('fn.nombre' → 'nombre'); si dos coinciden,
+    los dos últimos unidos con '_' ('cambio.error' → 'cambio_error'). Así el modelo nunca ve claves internas
+    con puntos, que parecen rutas de atributos de Python y acaba copiando al código (fn.X, datos.fn.X)."""
+    def corta(clave: str, n: int) -> str:
+        return "_".join(clave.split(".")[-n:])
+    out: dict[str, str] = {}
+    for clave in claves:
+        n = 1
+        while n < len(clave.split(".")) and sum(corta(c, n) == corta(clave, n) for c in claves) > 1:
+            n += 1
+        out[clave] = corta(clave, n)
+    return out
+
+
+def _con_etiquetas(texto: str, mapa: Mapping[str, str]) -> str:
+    """Sustituye en las instrucciones las claves de fact por sus etiquetas (las más largas primero)."""
+    for clave in sorted(mapa, key=len, reverse=True):
+        texto = re.sub(rf"(?<![\w.]){re.escape(clave)}(?![\w])", mapa[clave], texto)
+    return texto
+
+
+def ficha_de_datos(inputs: Mapping[str, Any]) -> str:
+    """Entradas de una célula de código como ficha legible: etiquetas en lenguaje natural, sin objeto raíz
+    ('datos') ni claves con puntos que el modelo copie al código como si fueran variables."""
+    mapa = etiquetas(list(inputs))
+    lineas = ["DATOS DE LA TAREA (es información para ti, no son variables de Python):"]
+    for clave, valor in inputs.items():
+        clave = mapa[clave]
+        texto = valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False, indent=2, default=str)
+        if "\n" in texto:
+            lineas.append(f"- {clave}:\n" + "\n".join("    " + l for l in texto.splitlines()))
+        else:
+            lineas.append(f"- {clave}: {texto}")
+    return "\n".join(lineas)
+
+
+def _interpret_text(
+    cell_id: str, spec: LlmSpec, inputs: dict[str, Any], schema: dict[str, Any], campo_codigo: str,
+    client: LLMClient, cache: LlmCache, cache_key: str,
+) -> Interpretation:
+    mapa = etiquetas(list(inputs))
+    reglas = [_con_etiquetas(r, mapa) for r in spec.rules]
+    system = (
+        "Eres una célula de una red de células contextuales que escribe código.\n"
+        "Tu única tarea es la indicada en INSTRUCCIONES, usando solo los DATOS recibidos.\n\n"
+        f"INSTRUCCIONES:\n{_con_etiquetas(spec.instructions, mapa)}\n\n"
+        + ("TU RESPUESTA SE VALIDARÁ CON ESTAS REGLAS:\n" + "\n".join(f"- {r}" for r in reglas) + "\n\n" if reglas else "")
+        + _formato_texto(spec.output, campo_codigo)
+    )
+    errors: list[str] = []
+    for attempt in range(1, spec.max_retries + 2):
+        user = ficha_de_datos(inputs)
+        if errors:
+            user += "\n\nTu respuesta anterior no era válida:\n" + "\n".join(errors)
+        try:
+            raw = client.complete_text(system, user)
+        except (LLMTransportError, TimeoutError, ConnectionError) as exc:
+            errors = [f"$: fallo de comunicación con el LLM: {exc}"]
+            continue
+        value, errors = parse_text_response(raw, spec.output, campo_codigo)
+        if not errors:
+            errors = validate(value, schema)
         if not errors:
             cache.put(cache_key, value, {"cell": cell_id, "model": client.model, "inputs": inputs})
             return Interpretation(value, "llm", attempt, [])

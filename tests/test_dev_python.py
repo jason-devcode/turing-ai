@@ -8,6 +8,8 @@ from pathlib import Path
 
 from braincontext import Engine, load_domain
 
+from .helpers import datos_de, json_a_texto
+
 REPO = Path(__file__).resolve().parent.parent
 
 PLAN = {
@@ -42,8 +44,11 @@ class FakeDevLLM:
         self.review_problem_first = False
         self.plan_inputs: list[dict] = []
 
+    def complete_text(self, system, user):
+        return json_a_texto(self.complete_json(system, user, None))  # ADR 0031: mismas respuestas, formato de texto
+
     def complete_json(self, system, user, schema):
-        datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+        datos = datos_de(user)
         if "arquitecto" in system:
             self.calls.append("plan")
             self.plan_inputs.append(datos)
@@ -916,7 +921,7 @@ class ReimplementarTest(unittest.TestCase):
                 self.reimpl_inputs = []
 
             def complete_json(self, system, user, schema):
-                datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                datos = datos_de(user)
                 if "Implementa desde cero" in system:
                     self.calls.append("reimplementar")
                     self.reimpl_inputs.append(datos)
@@ -997,7 +1002,7 @@ class ProgresoConObjetivoTest(unittest.TestCase):
             def complete_json(self, system, user, schema):
                 if "tests unittest de UNA función" in system:
                     self.calls.append("test")
-                    datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                    datos = datos_de(user)
                     esperado = {"doble": "doble(2), 5", "sumar": "sumar(1, 2), 3"}[datos["fn.nombre"]]  # doble: test mal
                     return json.dumps({"codigo": f"def test_{datos['fn.nombre']}(self):\n    self.assertEqual({esperado})\n", "imports": []})
                 if "Implementa desde cero" in system:
@@ -1005,7 +1010,7 @@ class ProgresoConObjetivoTest(unittest.TestCase):
                     return json.dumps({"codigo": "def doble(x: int) -> int:\n    return x * 2\n", "imports": []})
                 if "Un test falla" in system:
                     self.calls.append("reparar")
-                    datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                    datos = datos_de(user)
                     if datos.get("reparar.obligado") == "test":
                         return json.dumps({"objetivo": "test", "explicacion": "el test está mal", "codigo": "def test_doble(self):\n    self.assertEqual(doble(2), 4)\n", "imports": []})
                     return json.dumps({"objetivo": "implementacion", "explicacion": "parche", "codigo": "def doble(x: int) -> int:\n    return x + x\n", "imports": []})
@@ -1146,18 +1151,11 @@ class NucleoYBordesTest(unittest.TestCase):
         self.assertEqual(ctx.read_text("tests/test_m.py"), previo)
 
 
-class ImportsDeTestsTest(unittest.TestCase):
-    def test_imports_accept_module_names(self):
-        tools = _dev_tools()
-        nodos = tools._imports_de_lista(["tempfile", "os.path", "import json", "from pathlib import Path", "no es un import"])
-        self.assertEqual(tools._imports_estandar(nodos), ["import tempfile", "import os.path", "import json", "from pathlib import Path"])
-
-
 class FuncionesSinTestsTest(unittest.TestCase):
     def test_function_without_tests_is_reported_not_hidden(self):
         class SinTestsDoble(FakeDevLLM):
             def complete_json(self, system, user, schema):
-                datos = json.loads(user.split("\n\nTu respuesta anterior")[0])["datos"]
+                datos = datos_de(user)
                 if "tests unittest de UNA función" in system and datos["fn.nombre"] == "doble":
                     self.calls.append("test")
                     return json.dumps({"codigo": "class X:\n\ndef test_doble(self):\n    pass\n", "imports": []})  # no compila
@@ -1169,3 +1167,38 @@ class FuncionesSinTestsTest(unittest.TestCase):
         self.assertEqual(result.facts["tests.sin_tests"], ["doble"])
         self.assertEqual(result.facts["tests.escritos"], 1)
         self.assertIn("SIN TESTS: ['doble']", result.report())
+
+
+class ModuloDeTestsEstandarTest(unittest.TestCase):
+    def test_standard_test_module_is_accepted(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_mod_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def doble(x):\n    return x * 2\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_m.py", "import unittest\n\nfrom pkg.m import doble\n\n\nclass TestM(unittest.TestCase):\n    pass\n")
+        modulo = ("import unittest\nimport math\n\nclass TestDoble(unittest.TestCase):\n    def test_doble(self):\n"
+                  "        self.assertEqual(doble(2), math.floor(4.2))\n\nif __name__ == '__main__':\n    unittest.main()\n")
+        res = _dev_tools().insertar_test(ctx, "tests/test_m.py", "TestM", "doble", modulo)
+        self.assertTrue(res["ok"], res)
+        texto = ctx.read_text("tests/test_m.py")
+        self.assertEqual(texto.count("__main__"), 0)  # el fichero de prueba no tenía main y no se añade
+        self.assertIn("import math", texto)
+
+
+class LlamadaComoAtributoTest(unittest.TestCase):
+    def test_attribute_call_gets_the_standard_ruff_error(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_attr_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def doble(x):\n    return x * 2\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_m.py", "import unittest\n\nfrom pkg.m import doble\n\n\nclass TestM(unittest.TestCase):\n    pass\n")
+        res = _dev_tools().insertar_test(ctx, "tests/test_m.py", "TestM", "doble", "def test_doble(self):\n    self.assertEqual(fn.doble(2), 4)\n")
+        self.assertFalse(res["ok"])
+        self.assertIn("F821", res["error"])
+        self.assertIn("fn", res["error"])

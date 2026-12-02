@@ -22,10 +22,10 @@
   "llm": {
     "role": "codigo",
     "instructions": [
-      "Implementa desde cero UNA función Python a partir de su especificación (datos.reimplementar.stub): firma, descripción, contrato 'Devuelve' y ejemplos.",
-      "Las versiones anteriores de esta función fallaban el test de datos.reimplementar.ctx.test_codigo (error en datos.reimplementar.ctx.mensaje, línea datos.reimplementar.ctx.linea_que_falla). No intentes parchear: lee de nuevo la descripción y aplica la fórmula exactamente como la describe, paso a paso.",
-      "datos.reimplementar.ctx.catalogo lista las demás funciones del sistema: llámalas por su nombre en lugar de reescribirlas; el import se añade solo.",
-      "datos.plan.reglas son las reglas de negocio: respétalas."
+      "Implementa desde cero UNA función Python a partir de su especificación (reimplementar.stub): firma, descripción, contrato 'Devuelve' y ejemplos.",
+      "Las versiones anteriores de esta función fallaban el test de reimplementar.ctx.test_codigo (error en reimplementar.ctx.mensaje, línea reimplementar.ctx.linea_que_falla). No intentes parchear: lee de nuevo la descripción y aplica la fórmula exactamente como la describe, paso a paso.",
+      "reimplementar.ctx.catalogo lista las demás funciones del sistema: llámalas por su nombre en lugar de reescribirlas; el import se añade solo.",
+      "plan.reglas son las reglas de negocio: respétalas."
     ],
     "inputs": [
       "reimplementar.stub",
@@ -39,17 +39,13 @@
       "devuelve solo la función completa con la misma firma y parámetros",
       "no dejes raise NotImplementedError",
       "no definas dentro de la función otras funciones del sistema: llámalas",
-      "solo biblioteca estándar; los imports necesarios van en la lista imports"
+      "solo biblioteca estándar; los import que necesites van al principio del bloque de código"
     ],
     "output": {
       "codigo": {
-        "type": "string"
-      },
-      "imports": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
+        "type": "code",
+        "language": "python",
+        "description": "la función completa, con sus import al principio si los necesita"
       }
     }
   },
@@ -64,7 +60,6 @@
         "info": "{reimplementar.ctx}",
         "objetivo": "implementacion",
         "codigo": "{reimplementar.codigo}",
-        "imports": "{reimplementar.imports}",
         "funciones": "{plan.funciones}",
         "etiqueta": "reimplementacion"
       },

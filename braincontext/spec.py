@@ -122,7 +122,7 @@ _CELL_KEYS = {
 _DOMAIN_KEYS = {"name", "description", "entry", "facts", "project_root", "permissions", "model", "models", "max_tokens"}
 _PERMISSIONS = {"write", "exec"}
 _JSON_TYPES = {"string", "number", "integer", "boolean", "array", "object", "null"}
-_SCHEMA_KEYS = {"type", "enum", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems"}
+_SCHEMA_KEYS = {"type", "enum", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
 
 
 class _Collector:
@@ -230,7 +230,15 @@ def _parse_cell(data: Any, source: Path, c: _Collector) -> CellSpec | None:
             if not isinstance(output, dict) or not output:
                 c.add(w, "'output' obligatorio: {propiedad: {type, enum, ...}}")
             else:
+                codigos = [p for p, sch in output.items() if isinstance(sch, dict) and sch.get("type") == "code"]
+                if len(codigos) > 1:
+                    c.add(w, f"como máximo un campo de tipo 'code' (hay {codigos})")
                 for prop, schema in output.items():
+                    if prop in codigos:  # ADR 0031: el código viaja como texto (bloque ```), no dentro de JSON
+                        extra = set(schema) - {"type", "language", "description"}
+                        if extra:
+                            c.add(f"{w}.output.{prop}", f"claves no soportadas en un campo 'code': {sorted(extra)}")
+                        continue
                     _check_schema(f"{w}.output.{prop}", schema, c)
             rules = raw.get("rules", [])
             if not isinstance(rules, list) or not all(isinstance(r, str) for r in rules):

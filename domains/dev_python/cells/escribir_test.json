@@ -3,16 +3,16 @@
   "description": "El LLM escribe los métodos de test de una función; insertar_test los valida y los inserta en la clase.",
   "llm": {
     "instructions": [
-      "Escribe los tests unittest de UNA función, como métodos de la clase datos.fn.test_clase (reciben self).",
-      "La función que pruebas ya está importada en el fichero de tests. Llámala directamente por su nombre (el valor de fn.nombre), por ejemplo calcular_total(10, 2). Nunca escribas datos.fn... en el código: 'datos' solo describe la información que recibes.",
+      "Escribe los tests unittest de UNA función, como métodos de la clase fn.test_clase (reciben self).",
+      "La función que pruebas ya está importada en el fichero de tests. Llámala directamente por su nombre (el valor de fn.nombre), por ejemplo calcular_total(10, 2).",
+      "La única fuente de verdad del test es el contrato de ESTA función: su descripción, lo que devuelve (devuelve) o lo que hace (efecto) y sus ejemplos. No pruebes comportamientos que su descripción no dice (por ejemplo, validaciones que corresponden a otra función).",
       "fn.devuelve es el contrato: qué devuelve la función y en qué unidades. Los resultados esperados de tus tests deben respetarlo exactamente.",
-      "Si fn.tipo es 'calculo' y usas un ejemplo de datos.fn.ejemplos, copia EXACTAMENTE sus argumentos y su resultado. No cambies los argumentos manteniendo el resultado: si cambias los argumentos, calcula el nuevo resultado.",
-      "Escribe como máximo 3 métodos de test: cubre los ejemplos de datos.fn.ejemplos y, si cabe, un caso límite de la descripción. Si la descripción dice que lanza una excepción, compruébala con self.assertRaises.",
-      "Si fn.tipo es 'entrada_salida', la función lee o escribe fuera (fn.efecto). Sus ejemplos describen el efecto, pero sus rutas NO se copian: usar una ruta fija como 'tienda.json' sobrescribiría los datos reales del usuario. Cada test crea sus ficheros dentro de un directorio temporal (with tempfile.TemporaryDirectory() as tmp: ruta = os.path.join(tmp, 'datos.json')) y comprueba el efecto observable volviendo a leer los datos (con json.load o con la función de carga), no comparando el texto exacto del fichero.",
-      "codigo contiene solo los métodos test_..., sin línea class y sin import. Si necesitas módulos de la biblioteca estándar, pon sus nombres en la lista imports, por ejemplo [\"tempfile\", \"os\", \"json\"] (lista vacía si ninguno); el motor escribe los import. La función que pruebas ya está importada.",
+      "Si fn.tipo es 'calculo' y usas un ejemplo de fn.ejemplos, copia EXACTAMENTE sus argumentos y su resultado. No cambies los argumentos manteniendo el resultado: si cambias los argumentos, calcula el nuevo resultado.",
+      "Escribe como máximo 3 métodos de test: cubre los ejemplos de fn.ejemplos y, si cabe, un caso límite de la descripción. Si la descripción dice que lanza una excepción, compruébala con self.assertRaises.",
+      "Si fn.tipo es 'entrada_salida', la función lee o escribe fuera (fn.efecto). Sus ejemplos describen el efecto, pero sus rutas NO se copian: usar una ruta fija como 'tienda.json' sobrescribiría los datos reales del usuario. Cada test crea sus ficheros dentro de un directorio temporal (with tempfile.TemporaryDirectory() as tmp: ruta = os.path.join(tmp, 'json')) y comprueba el efecto observable volviendo a leer los datos (con json.load o con la función de carga), no comparando el texto exacto del fichero.",
+      "Devuelve los métodos de test; puedes escribirlos dentro de una clase unittest.TestCase. Pon al principio los import de la biblioteca estándar que necesites (tempfile, os, json…). La función que pruebas ya está importada: no la importes.",
       "Usa self.assertEqual, self.assertTrue, self.assertFalse, self.assertAlmostEqual (para decimales) o self.assertRaises.",
-      "datos.plan.reglas son las reglas de negocio del sistema: los resultados esperados deben respetarlas.",
-      "Si datos.escribir_test.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
+      "Si escribir_test.resultado.error tiene un valor, tu intento anterior se rechazó por ese motivo: corrígelo."
     ],
     "inputs": [
       "fn.nombre",
@@ -23,30 +23,23 @@
       "fn.efecto",
       "fn.ejemplos",
       "fn.test_clase",
-      "plan.reglas",
       "escribir_test.resultado.error"
     ],
     "rules": [
       "como máximo 3 métodos de test",
-      "codigo: solo métodos def test_...(self), sin línea class, sin import y sin setUp",
-      "imports: nombres de los módulos de la biblioteca estándar que usan los tests, por ejemplo [\"tempfile\", \"os\"] (lista vacía si ninguno)",
+      "métodos def test_...(self), sueltos o dentro de una clase TestCase; sin setUp; los import de la biblioteca estándar al principio",
       "en funciones de calculo, los casos tomados de los ejemplos usan exactamente los mismos argumentos y el mismo resultado",
       "en funciones de entrada_salida, todas las rutas de fichero están dentro de un tempfile.TemporaryDirectory(); nunca una ruta fija",
       "los nombres de los métodos empiezan por test_ seguido del nombre de la función",
-      "la función se llama directamente por su nombre: nombre(...), nunca datos.fn.nombre(...)",
+      "la función se llama directamente por su nombre: nombre(...)",
       "cada método llama a la función y comprueba el resultado con self.assert...",
       "el código debe compilar"
     ],
     "output": {
       "codigo": {
-        "type": "string",
-        "description": "métodos de test en Python"
-      },
-      "imports": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
+        "type": "code",
+        "language": "python",
+        "description": "los métodos de test, con sus import al principio"
       }
     },
     "role": "codigo"
@@ -59,8 +52,7 @@
         "clase": "{fn.test_clase}",
         "funcion": "{fn.nombre}",
         "codigo": "{escribir_test.codigo}",
-        "funciones": "{plan.funciones}",
-        "imports": "{escribir_test.imports}"
+        "funciones": "{plan.funciones}"
       },
       "as": "escribir_test.resultado"
     }

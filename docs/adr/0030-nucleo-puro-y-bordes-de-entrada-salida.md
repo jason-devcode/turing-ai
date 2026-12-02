@@ -1,6 +1,6 @@
 # ADR 0030 — Núcleo puro y bordes de entrada y salida en el plan
 
-- **Estado:** Propuesto
+- **Estado:** Aceptado
 - **Fecha:** 2026-12-01
 - **Relacionado con:** [H025](../historias/H025-peldanos-de-aplicacion.md) (peldaño 6), [ADR 0017](0017-contrato-de-retorno-en-el-plan.md) («devuelve»), [ADR 0014](0014-normalizacion-determinista-antes-que-reintento.md) (tests sin imports), [ADR 0029](0029-validacion-con-herramientas-estandar.md)
 

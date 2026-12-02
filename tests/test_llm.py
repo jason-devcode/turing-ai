@@ -135,3 +135,76 @@ class OllamaBodyTest(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", fake_urlopen):
             OllamaClient(model="qwen3:4b").complete_json("s", "u", {"type": "object"})
         self.assertIs(sent["think"], False)
+
+
+class CodigoComoTextoTest(unittest.TestCase):
+    """ADR 0031: el código viaja como texto (bloque ```), no dentro de JSON."""
+
+    OUTPUT = {
+        "objetivo": {"enum": ["implementacion", "test"]},
+        "explicacion": {"type": "string"},
+        "codigo": {"type": "code", "language": "python"},
+    }
+
+    def test_metadata_lines_and_code_block_are_separated(self):
+        from braincontext.llm import parse_text_response
+
+        raw = "objetivo: test\n**explicacion**: el test esperaba otro valor\n\n```python\nimport os\n\ndef f(x):\n    return '[\\n]'\n```\nfin"
+        value, errors = parse_text_response(raw, self.OUTPUT, "codigo")
+        self.assertEqual(errors, [])
+        self.assertEqual(value["objetivo"], "test")
+        self.assertEqual(value["explicacion"], "el test esperaba otro valor")
+        self.assertEqual(value["codigo"], "import os\n\ndef f(x):\n    return '[\\n]'\n")  # sin doble escape
+
+    def test_missing_block_is_an_error_and_is_retried(self):
+        from braincontext.llm import LlmCache, interpret
+        from braincontext.spec import LlmSpec
+
+        class Texto:
+            model = "fake"
+
+            def __init__(self):
+                self.respuestas = ["objetivo: test\nsin bloque", "objetivo: implementacion\nexplicacion: x\n```python\ndef f():\n    return 1\n```"]
+                self.users = []
+
+            def complete_text(self, system, user):
+                self.users.append(user)
+                return self.respuestas.pop(0)
+
+        spec = LlmSpec("Corrige.", [], self.OUTPUT, 2, [], None)
+        client = Texto()
+        r = interpret("reparar", spec, {}, client, LlmCache(None))
+        self.assertEqual(r.output["objetivo"], "implementacion")
+        self.assertEqual(r.attempts, 2)
+        self.assertIn("falta el bloque de código", client.users[1])
+
+    def test_spec_allows_one_code_field(self):
+        cell = {"id": "c", "llm": {"instructions": "x", "inputs": [], "output": {
+            "a": {"type": "code"}, "b": {"type": "code"}}}}
+        with self.assertRaises(Exception) as ctx:
+            load_domain(make_domain([cell], "c"))
+        self.assertIn("como máximo un campo de tipo 'code'", str(ctx.exception))
+
+
+class FichaDeDatosTest(unittest.TestCase):
+    def test_inputs_are_a_sheet_without_a_datos_root(self):
+        from braincontext.llm import ficha_de_datos
+
+        ficha = ficha_de_datos({"fn.nombre": "guardar", "fn.ejemplos": ["a -> b"], "fn.descripcion": "línea 1\nlínea 2"})
+        self.assertNotIn('"datos"', ficha)
+        self.assertIn("- nombre: guardar", ficha)  # etiqueta, no la clave interna fn.nombre
+        self.assertNotIn("fn.", ficha)
+        self.assertIn("- descripcion:\n    línea 1\n    línea 2", ficha)
+        self.assertIn("no son variables de Python", ficha)
+
+
+class EtiquetasTest(unittest.TestCase):
+    def test_internal_keys_become_natural_labels(self):
+        from braincontext.llm import _con_etiquetas, etiquetas
+
+        mapa = etiquetas(["fn.nombre", "fn.ejemplos", "escribir_test.resultado.error", "cambio.error"])
+        self.assertEqual(mapa["fn.nombre"], "nombre")
+        self.assertEqual(mapa["escribir_test.resultado.error"], "resultado_error")  # 'error' se repite
+        self.assertEqual(mapa["cambio.error"], "cambio_error")
+        texto = _con_etiquetas("Llama a fn.nombre; usa fn.ejemplos y os.path.join.", mapa)
+        self.assertEqual(texto, "Llama a nombre; usa ejemplos y os.path.join.")
