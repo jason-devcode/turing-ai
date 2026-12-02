@@ -80,7 +80,18 @@ Los peldaños 1–4 de H021 (precio con IVA, total de una línea y total del ped
 
 Todos los peldaños forman la misma aplicación de tienda; cada contexto amplía el anterior.
 
-- [ ] Peldaño 5: inventario (`ejemplos/n5_inventario.md`).
+- [x] Peldaño 5: inventario (`ejemplos/n5_inventario.md`).
+
+#### Resultado del peldaño 5 (2026-12-01, `qwen3:4b` + `qwen2.5-coder:3b`, 3 repeticiones, `limites.funciones=4`)
+
+| Contexto | Tests en verde | Intentos de plan | Tiempo medio |
+|---|---|---|---|
+| Escrito por funciones («Añadir un producto…») | **100 %** (12/12 en las 3) | 1 | 96 s |
+| Escrito desde el problema de negocio, con escenario de uso | **100 %** (12/12 en las 3) | 1 | 95 s |
+
+- Las estructuras de datos (listas de diccionarios), la inmutabilidad («devuelve un inventario nuevo») y los errores de dominio no han roto la red.
+- Con el contexto de negocio, el planificador toma los nombres del vocabulario del dueño (`calcular_dinero_en_almacen`, `obtener_productos_agotados`): entiende igual de bien un contexto escrito como lo contaría un usuario real.
+- El escenario de uso todavía no se comprueba de forma automática; los tests siguen siendo los que escribe el LLM por función. Comprobar los escenarios es trabajo de los peldaños siguientes (desde el 8, ejecutando la aplicación).
 - [ ] Peldaño 6: persistencia del inventario en JSON.
 - [ ] Peldaño 7: ventas que descuentan stock y usan el núcleo de IVA.
 - [ ] Peldaño 8: CLI de la tienda y escenarios de uso comprobados ejecutándola.
