@@ -1,8 +1,10 @@
 {
   "id": "registrar_escenarios_sin_comprobar",
-  "description": "La traducción de los escenarios no fue válida: quedan sin comprobar y el resultado lo dice (no se oculta).",
+  "description": "La traducción de los escenarios no fue válida: quedan sin comprobar y el resultado lo dice (no se oculta). En una CLI, main se queda sin tests.",
   "writes": {
-    "escenarios.sin_comprobar": "true"
+    "escenarios.sin_comprobar": "true",
+    "tests.sin_tests": "get('tests.sin_tests', []) + ['main']",
+    "tests.escritos": "get('tests.escritos', 1) - 1"
   },
   "conclusion": "ESCENARIOS SIN COMPROBAR: {get('escenarios.resultado.error')}"
 }

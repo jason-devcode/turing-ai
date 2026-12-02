@@ -1322,6 +1322,27 @@ class EscenariosTest(unittest.TestCase):
         self.assertIn("la orden 'valor' debía escribir 'Valor del almacén: 0.0 €' y escribió 'Valor del almacén: 1.0 €'", mal["fallos"][0]["mensaje"])
         self.assertIn("difieren en: '0' → '1'", mal["fallos"][0]["mensaje"])
 
+    def test_failure_shows_what_the_program_wrote_before_the_exit_code(self):
+        from braincontext.codetools import run_tests, write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_esc2_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/cli.py", "def main(argv):\n    if len(argv) < 2:\n        print('Error: orden inválida')\n        return 1\n    return 0\n")
+        write_file(ctx, "tests/__init__.py", "")
+        validado = self._validar([{"orden": "valor", "salida": "Valor del almacén: 0.0 €", "codigo_salida": ""}])
+        self.tools.generar_tests_escenarios(ctx, validado["escenarios"], self.FUNCIONES)
+        mensaje = run_tests(ctx)["fallos"][0]["mensaje"]
+        self.assertIn("debía escribir 'Valor del almacén: 0.0 €' y escribió 'Error: orden inválida'", mensaje)
+
+    def test_cli_main_tests_come_only_from_scenarios(self):
+        from braincontext import Engine
+
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=Path(tempfile.mkdtemp(prefix="bc_main_")))
+        res = Engine(domain, llm=None).run({"fn": {"nombre": "main"}, "plan": {"arquetipo": "cli"}, "tests.escritos": 0}, entry="test_funcion")
+        self.assertEqual(res.facts["tests.escritos"], 1)  # cuenta como probada por los escenarios, sin llamar al modelo
+        self.assertIn("tests_main_escenarios", [e["cell"] for e in res.trace if e.get("kind") == "fire"])
+
     def test_scenario_tests_are_protected(self):
         self.assertTrue(self.tools._TEST_DEL_PLAN.search("test_escenario_3"))
         descartados = ["implementacion en f no arregló tests.test_escenarios.TestEscenarios.test_escenario_1 (siguió fallando)"] * 2

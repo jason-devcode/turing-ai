@@ -1427,13 +1427,15 @@ def generar_tests_escenarios(ctx: ToolContext, escenarios: Any, funciones: Any) 
                 ]
             else:
                 lineas += ["        with contextlib.redirect_stdout(salida):", f"            {destino} = {paso['llamada']}"]
-                if "resultado" in paso:
-                    mensaje = f"{paso['llamada']}: el escenario dice {paso['resultado']!r} y devolvió "
-                    lineas.append(f"        self.assertTrue(_casi_igual({destino}, {paso['resultado']!r}), {mensaje!r} + repr({destino}))")
+            # Primero lo que escribió (lo más informativo para corregir) y después lo que devolvió.
             if "salida" in paso:
                 orden = paso.get("orden") or paso["llamada"]
                 lineas.append(f"        self.assertIn({paso['salida']!r}, salida.getvalue(), "
                               f"_diferencia({orden!r}, {paso['salida']!r}, salida.getvalue()))")
+            if "resultado" in paso and "excepcion" not in paso:
+                mensaje = f"{paso.get('orden') or paso['llamada']}: el escenario dice que devuelve {paso['resultado']!r} y devolvió "
+                lineas.append(f"        self.assertTrue(_casi_igual({destino}, {paso['resultado']!r}), "
+                              f"{mensaje!r} + repr({destino}) + '; escribió: ' + repr(salida.getvalue()))")
     lineas += ["", "", 'if __name__ == "__main__":', "    unittest.main()", ""]
     res = write_file(ctx, ARCHIVO_ESCENARIOS, "\n".join(lineas), overwrite=True)
     res.update(escenarios=len(escenarios), archivo=ARCHIVO_ESCENARIOS)

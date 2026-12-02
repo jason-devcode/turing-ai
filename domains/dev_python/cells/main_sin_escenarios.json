@@ -1,0 +1,9 @@
+{
+  "id": "main_sin_escenarios",
+  "description": "El contexto no tiene escenarios de uso: en una CLI, main se queda sin tests y el resultado lo dice.",
+  "writes": {
+    "tests.sin_tests": "get('tests.sin_tests', []) + ['main']",
+    "tests.escritos": "get('tests.escritos', 1) - 1"
+  },
+  "conclusion": "El contexto no tiene escenarios de uso: main queda SIN TESTS."
+}

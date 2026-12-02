@@ -1,0 +1,8 @@
+{
+  "id": "tests_main_escenarios",
+  "description": "ADR 0034: en una CLI, los tests de main son los escenarios del usuario (generados por el motor en fase_escenarios); el modelo no escribe tests de main, que podrían contradecirlos.",
+  "conclusion": "Tests de main: los escenarios de uso del contexto (una sola fuente de verdad).",
+  "edges": [
+    "contar_test"
+  ]
+}

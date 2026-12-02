@@ -11,5 +11,11 @@
       "as": "escenarios.generados"
     }
   ],
-  "conclusion": "Escenarios de uso convertidos en tests de aceptación: {get('escenarios.generados.escenarios', 0)}."
+  "conclusion": "Escenarios de uso convertidos en tests de aceptación: {get('escenarios.generados.escenarios', 0)}.",
+  "edges": [
+    {
+      "when": "get('escenarios.generados.escenarios', 0) == 0",
+      "next": "main_sin_escenarios"
+    }
+  ]
 }
