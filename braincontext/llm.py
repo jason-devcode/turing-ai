@@ -119,6 +119,21 @@ def _complete_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def resolver_enums(schema: Any, facts: Mapping[str, Any]) -> Any:
+    """`{"enum_from": "clave"}` → `{"enum": <lista del fact>}`: opciones que solo se conocen al ejecutar (por ejemplo,
+    los nombres de las funciones del plan). La salida por esquema de Ollama obliga al modelo a elegir una de ellas."""
+    if isinstance(schema, dict):
+        out = {k: resolver_enums(v, facts) for k, v in schema.items() if k != "enum_from"}
+        if "enum_from" in schema:
+            valores = facts.get(schema["enum_from"])
+            out["enum"] = [v for v in valores if isinstance(v, (str, int, float))] if isinstance(valores, list) and valores else [""]
+            out.setdefault("type", "string")
+        return out
+    if isinstance(schema, list):
+        return [resolver_enums(v, facts) for v in schema]
+    return schema
+
+
 def build_schema(output: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
     props = {k: _complete_schema(v) for k, v in output.items()}
     return {"type": "object", "properties": props, "required": list(output), "additionalProperties": False}
@@ -205,7 +220,7 @@ def interpret(
     cache: LlmCache,
 ) -> Interpretation:
     inputs = collect_inputs(spec.inputs, facts)
-    schema = build_schema(spec.output)
+    schema = build_schema(resolver_enums(spec.output, facts))
     key_material = json.dumps(
         {"model": client.model, "instructions": spec.instructions, "rules": spec.rules, "schema": schema, "inputs": inputs},
         ensure_ascii=False,

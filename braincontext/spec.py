@@ -122,7 +122,7 @@ _CELL_KEYS = {
 _DOMAIN_KEYS = {"name", "description", "entry", "facts", "project_root", "permissions", "model", "models", "max_tokens"}
 _PERMISSIONS = {"write", "exec"}
 _JSON_TYPES = {"string", "number", "integer", "boolean", "array", "object", "null"}
-_SCHEMA_KEYS = {"type", "enum", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
+_SCHEMA_KEYS = {"type", "enum", "enum_from", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
 
 
 class _Collector:
@@ -185,7 +185,9 @@ def _check_schema(where: str, schema: Any, c: _Collector) -> None:
         c.add(where, f"claves de esquema no soportadas {sorted(extra)}")
     types = schema.get("type")
     types_list = types if isinstance(types, list) else [types]
-    if "enum" not in schema and not all(t in _JSON_TYPES for t in types_list):
+    if "enum_from" in schema and not isinstance(schema["enum_from"], str):
+        c.add(where, "'enum_from' debe ser la clave de un fact con la lista de opciones")
+    if "enum" not in schema and "enum_from" not in schema and not all(t in _JSON_TYPES for t in types_list):
         c.add(where, f"'type' debe ser uno de {sorted(_JSON_TYPES)} (o usar 'enum')")
     if "items" in schema:
         _check_schema(f"{where}.items", schema["items"], c)

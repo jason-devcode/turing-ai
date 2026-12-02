@@ -208,3 +208,14 @@ class EtiquetasTest(unittest.TestCase):
         self.assertEqual(mapa["cambio.error"], "cambio_error")
         texto = _con_etiquetas("Llama a fn.nombre; usa fn.ejemplos y os.path.join.", mapa)
         self.assertEqual(texto, "Llama a nombre; usa ejemplos y os.path.join.")
+
+
+class EnumDesdeFactTest(unittest.TestCase):
+    def test_enum_from_is_filled_with_a_fact(self):
+        from braincontext.llm import build_schema, resolver_enums
+
+        output = {"pasos": {"type": "array", "items": {"type": "object", "properties": {"funcion": {"enum_from": "plan.nombres"}}}}}
+        schema = build_schema(resolver_enums(output, {"plan.nombres": ["alta", "valor"]}))
+        funcion = schema["properties"]["pasos"]["items"]["properties"]["funcion"]
+        self.assertEqual(funcion["enum"], ["alta", "valor"])
+        self.assertNotIn("enum_from", funcion)
