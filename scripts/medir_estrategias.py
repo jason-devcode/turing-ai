@@ -93,12 +93,12 @@ def tabla(plan: dict[str, Any] | None, resumenes: dict[str, dict[str, Any]], fil
             f"{r['funciones_con_tests']} | {r['llamadas_medias']} | {r['tiempo_medio_s']} s | {r['atascos']} | {r['errores']} |"
         )
     lineas += ["", "Detalle por ejecución:", "",
-               "| Variante | Repetición | Semilla | Funciones | Con tests | Intentos de plan | Problemas de revisión | Tests en verde | Éxito | Tiempo |",
-               "|---|---|---|---|---|---|---|---|---|---|"]
+               "| Variante | Repetición | Semilla | Funciones | Con tests | Intentos de plan | Problemas de revisión | Tests en verde | Escenarios | Éxito | Tiempo |",
+               "|---|---|---|---|---|---|---|---|---|---|---|"]
     for est, fs in filas.items():
         for f in fs:
             lineas.append(f"| `{est}` | {f['repeticion']} | {f['semilla']} | {f['funciones']} | {f['tests_escritos'] or 0} | {f.get('intentos_plan', '—')} | "
-                          f"{f.get('problemas_revision', '—')} | {f['tests']} | {f['pct']} % | {f['tiempo_s']} s |")
+                          f"{f.get('problemas_revision', '—')} | {f['tests']} | {f['escenarios']} | {f['pct']} % | {f['tiempo_s']} s |")
     return "\n".join(lineas)
 
 
@@ -178,7 +178,7 @@ def main() -> int:
             filas[nombre].append(fila)
             (out / nombre / f"r{r}.json").write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str), encoding="utf-8")
             print(f"== [{nombre}] r{r}: {m['tests']} tests en verde, {m['tests_escritos'] or 0}/{m['funciones']} funciones con tests"
-                  f"{' (sin tests: ' + ', '.join(m['sin_tests']) + ')' if m['sin_tests'] else ''}: éxito {fila['pct']} %, "
+                  f"{' (sin tests: ' + ', '.join(m['sin_tests']) + ')' if m['sin_tests'] else ''}, escenarios {m['escenarios']}: éxito {fila['pct']} %, "
                   f"{fila['intentos_plan'] or '-'} intentos de plan, en {m['tiempo_s']} s", flush=True)
 
     resumenes = {e: resumen(fs) for e, fs in filas.items() if fs}

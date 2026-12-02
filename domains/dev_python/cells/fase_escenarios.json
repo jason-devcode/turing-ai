@@ -1,0 +1,25 @@
+{
+  "id": "fase_escenarios",
+  "description": "ADR 0033/0034: en una CLI, los escenarios de uso del contexto se traducen a pasos (orden, salida, código de salida) copiados del contexto, y el motor los convierte en tests de aceptación protegidos.",
+  "writes": {
+    "escenarios.sin_comprobar": "false",
+    "escenarios.resultado": "null"
+  },
+  "loop": {
+    "body": "traducir_escenarios",
+    "until": "get('escenarios.resultado.ok', false)",
+    "max_iter": 3,
+    "progress": "get('escenarios.resultado.error')",
+    "patience": 1
+  },
+  "edges": [
+    {
+      "when": "get('escenarios.resultado.ok', false)",
+      "next": "generar_escenarios"
+    },
+    {
+      "when": "not get('escenarios.resultado.ok', false)",
+      "next": "registrar_escenarios_sin_comprobar"
+    }
+  ]
+}

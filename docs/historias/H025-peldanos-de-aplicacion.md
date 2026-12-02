@@ -16,6 +16,8 @@
 
 > Con que tenga sentido me refiero a que tenga sentido de tener proposito de resolver problemas de negocio reales
 
+> Entonces en si esta mal el lenguaje de negocio deberia ser mas explicito en ese sentido
+
 ## Interpretación
 
 Dos cosas, en este orden:
@@ -37,8 +39,8 @@ Los peldaños 1–4 de H021 (precio con IVA, total de una línea y total del ped
 | 5 | El dueño no sabe qué tiene ni cuánto dinero tiene parado en el almacén, ni qué se ha agotado. | Inventario: alta de productos, búsqueda, valor del stock y agotados | Estructuras de datos (listas de diccionarios) y errores de dominio |
 | 6 | Si se apaga el ordenador, se pierde el inventario. | El inventario se guarda y se carga de un fichero JSON | Entrada y salida a disco, sin estado global |
 | 7 | Se venden productos que ya no hay, y el stock no se actualiza al vender. | Ventas por código de producto: comprueba y descuenta el stock y calcula el total con IVA usando el núcleo 1–4 | Dos entidades relacionadas y reglas que cruzan módulos |
-| 8 | El dependiente necesita hacer todo esto en el mostrador, sin tocar código. | CLI de la tienda: `alta`, `listar`, `vender`, `valor` y `agotados` sobre los ficheros | Interfaz `main(argv) -> int`, salida por consola y códigos de salida |
-| 9 | El dueño no sabe qué se vende más, cuánto ha facturado ni qué debe pedir al proveedor antes de quedarse sin nada. | Informes: ventas por producto, total facturado con IVA y productos por debajo del stock mínimo, para reponer | Aplicación completa en varios módulos (modelo, almacén, ventas, informes y CLI) |
+| 8 | El dependiente necesita usar el inventario en el mostrador, sin tocar código. | CLI del inventario: `alta`, `valor` y `agotados` sobre `tienda.json`; los escenarios del contexto se comprueban solos ([ADR 0033](../adr/0033-escenarios-del-usuario-como-aceptacion.md)) | Interfaz `main(argv) -> int`, salida por consola, códigos de salida y escenarios del usuario como tests de aceptación |
+| 9 | El dueño no sabe qué se vende más, cuánto ha facturado ni qué debe pedir al proveedor antes de quedarse sin nada. | Ventas desde la CLI e informes: ventas por producto, total facturado con IVA y productos por debajo del stock mínimo, para reponer | Aplicación completa en varios módulos (modelo, almacén, ventas, informes y CLI) |
 | 10 | Otros programas (la web o un TPV) necesitan consultar y vender sobre los mismos datos. | API HTTP (FastAPI o Flask) con las mismas operaciones | Framework externo, dependencias del proyecto y rutas JSON |
 | 11 | El personal no técnico necesita usarla desde el navegador. | Web de la tienda: la API sirve una página HTML con su CSS y su JavaScript (productos, alta, venta, totales y avisos de reposición) | Ficheros que no son Python y un cliente que consume la API |
 
@@ -62,6 +64,7 @@ Los peldaños 1–4 de H021 (precio con IVA, total de una línea y total del ped
 
 - La tienda es el hilo conductor porque sus problemas son reales y comunes (control de stock, ventas sin existencias, IVA y reposición), porque reutiliza lo ya superado (IVA y pedidos) y porque sus reglas se verifican bien con escenarios. Más adelante se pueden añadir otros negocios con el mismo patrón (por ejemplo, reservas de un taller o facturación de un autónomo).
 - Cada contexto de peldaño empieza por el problema de negocio («qué duele y a quién»), no por las funciones. Así el planificador recibe el contexto como lo daría un usuario real.
+- **Los contextos deben ser explícitos y coherentes consigo mismos** (dictado del peldaño 8). El contexto del peldaño 8 decía que el valor del almacén va «redondeado a 2 decimales» y, en el escenario, que se ve `150.0 €`: dos fuentes de verdad dentro del propio contexto. El modelo eligió la lectura natural (`150.00 €`) y el escenario le exigía la otra. Se corrige el contexto, igual que un analista aclararía el requisito con el dueño: el valor se muestra con 2 decimales (`150.00 €`). **Pendiente:** que la red detecte este tipo de contradicción entre el contrato de una función y un escenario y la pregunte, en lugar de atascarse en la corrección.
 - Se mantiene el diseño **funcional**: datos como diccionarios y listas, y funciones que reciben y devuelven datos. Las clases y los arquetipos de aplicación (capa 3 de H022) se añadirán cuando un peldaño demuestre que hacen falta.
 - La red de planificación pide hoy «funciones pequeñas y puras». La persistencia y la CLI no son puras. Si eso rompe el peldaño 6 o el 7, se cambia la regla de diseño (separar núcleo puro y bordes de entrada y salida), no se añade un parche.
 - Los peldaños se crean de uno en uno: el siguiente solo después de superar el anterior, como en H021.
@@ -131,7 +134,7 @@ Cada fallo se reprodujo primero como caso concreto (con el plan y la semilla de 
 - **Comprobado además con el escenario del usuario**, ejecutado a mano contra el código generado: vender 2 mesas y 1 silla cobra 133,1 € y deja 1 mesa y 3 sillas; no se modifica el inventario recibido; pedir 2 mesas con 1 en stock se rechaza sin cambiar nada; una venta a medias (A1 válido + Z9 inexistente) se rechaza sin cambiar nada. Se cumple todo en las 3 repeticiones.
 - **Por qué se comprueba el escenario aparte:** en el peldaño 6, con un 100 % en los tests, `agregar_producto` modificaba el inventario recibido (el contexto pedía uno nuevo) y ningún test del modelo lo detectaba. Los tests del modelo no cubren todo el contrato. A partir del peldaño 8, esta comprobación de escenarios la hará la red de forma automática, con los escenarios del contexto como fuente de verdad.
 - **Observación del plan:** en las 3 repeticiones el planificador clasificó `vender` como `entrada_salida` cuando es de cálculo. Esta vez no ha tenido consecuencias (no hay fórmula de una línea posible), pero muestra que el tipo de función también lo decide el modelo y puede equivocarse.
-- [ ] Peldaño 8: CLI de la tienda y escenarios de uso comprobados ejecutándola.
+- [ ] Peldaño 8: CLI del inventario y escenarios de uso comprobados por la red (`ejemplos/n8_cli_inventario.md`, [ADR 0033](../adr/0033-escenarios-del-usuario-como-aceptacion.md)). Para no subir de golpe a 5 módulos (el planificador admite 4), la CLI se monta sobre el inventario y el almacén; las ventas pasan al peldaño 9.
 - [ ] Peldaño 9: informes; aplicación completa en varios módulos.
 - [ ] Peldaño 10: API HTTP (FastAPI o Flask) con su entorno virtual y su `requirements.txt`.
 - [ ] Peldaño 11: web de la tienda (HTML, CSS y JavaScript servidos por la API) y escenarios comprobados con el servidor arrancado.

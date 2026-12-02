@@ -2,19 +2,44 @@
   "id": "inicio",
   "description": "Raíz: comprueba el contexto y encadena las fases de construcción.",
   "checks": [
-    { "id": "hay_contexto", "expr": "has('contexto.texto') and contexto.texto != null and len(contexto.texto) >= 20" }
+    {
+      "id": "hay_contexto",
+      "expr": "has('contexto.texto') and contexto.texto != null and len(contexto.texto) >= 20"
+    }
   ],
   "conclusion": "{'Contexto recibido (' + str(len(contexto.texto)) + ' caracteres).' if inicio.hay_contexto else 'Falta el contexto: usa --set contexto.texto=@requisitos.md'}",
   "edges": {
     "mode": "all",
     "to": [
-      { "when": "inicio.hay_contexto", "next": "fase_plan" },
-      { "when": "get('plan.ok', false)", "next": "crear_estructura" },
-      { "when": "get('estructura.ok', false)", "next": "fase_tests" },
-      { "when": "get('estructura.ok', false)", "next": "fase_implementacion" },
-      { "when": "get('estructura.ok', false)", "next": "fase_correccion" },
-      { "when": "get('estructura.ok', false) and len(plan.reglas) > 0", "next": "fase_red" }
+      {
+        "when": "inicio.hay_contexto",
+        "next": "fase_plan"
+      },
+      {
+        "when": "get('plan.ok', false)",
+        "next": "crear_estructura"
+      },
+      {
+        "when": "get('estructura.ok', false)",
+        "next": "fase_tests"
+      },
+      {
+        "when": "get('estructura.ok', false) and get('plan.arquetipo') == 'cli'",
+        "next": "fase_escenarios"
+      },
+      {
+        "when": "get('estructura.ok', false)",
+        "next": "fase_implementacion"
+      },
+      {
+        "when": "get('estructura.ok', false)",
+        "next": "fase_correccion"
+      },
+      {
+        "when": "get('estructura.ok', false) and len(plan.reglas) > 0",
+        "next": "fase_red"
+      }
     ]
   },
-  "summary": "Resultado: {('proyecto ' + plan.paquete + ' en ' + estructura.raiz) if get('estructura.ok', false) else 'no se creó el proyecto'}. Tests: {(str(pruebas.pasan) + '/' + str(pruebas.total) + ' pasan') if has('pruebas.total') else 'sin ejecutar'}{' (se detectó un atasco)' if get('fase_correccion.loop.atasco', false) else ''}{('; funciones SIN TESTS: ' + str(tests.sin_tests)) if len(get('tests.sin_tests', [])) > 0 else ''}. Red de negocio: {('válida, ' + str(len(red.reglas)) + ' reglas en ' + red.ruta) if get('red.ok', false) else ('no generada' if not has('red.ok') else 'con errores: ' + str(red.error))}."
+  "summary": "Resultado: {('proyecto ' + plan.paquete + ' en ' + estructura.raiz) if get('estructura.ok', false) else 'no se creó el proyecto'}. Tests: {(str(pruebas.pasan) + '/' + str(pruebas.total) + ' pasan') if has('pruebas.total') else 'sin ejecutar'}{' (se detectó un atasco)' if get('fase_correccion.loop.atasco', false) else ''}{('; funciones SIN TESTS: ' + str(tests.sin_tests)) if len(get('tests.sin_tests', [])) > 0 else ''}{'; ESCENARIOS SIN COMPROBAR' if get('escenarios.sin_comprobar', false) else ''}. Red de negocio: {('válida, ' + str(len(red.reglas)) + ' reglas en ' + red.ruta) if get('red.ok', false) else ('no generada' if not has('red.ok') else 'con errores: ' + str(red.error))}."
 }

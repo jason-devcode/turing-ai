@@ -44,3 +44,5 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0030](0030-nucleo-puro-y-bordes-de-entrada-salida.md) | Núcleo puro y bordes de entrada y salida en el plan | Aceptado |
 | [0031](0031-codigo-fuera-del-json.md) | El código del LLM viaja como texto, no dentro de JSON | Aceptado |
 | [0032](0032-formulas-verificadas-contra-ejemplos.md) | Las fórmulas del plan se verifican contra sus ejemplos (los ejemplos mandan) | Aceptado |
+| [0033](0033-escenarios-del-usuario-como-aceptacion.md) | Los escenarios de uso del contexto son tests de aceptación protegidos | Aceptado |
+| [0034](0034-arquetipo-cli.md) | Arquetipo de aplicación CLI: la interfaz la fija el motor | Aceptado |

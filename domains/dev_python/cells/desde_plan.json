@@ -20,6 +20,10 @@
         "next": "fase_tests"
       },
       {
+        "when": "get('estructura.ok', false) and get('plan.arquetipo') == 'cli'",
+        "next": "fase_escenarios"
+      },
+      {
         "when": "get('estructura.ok', false)",
         "next": "fase_implementacion"
       },

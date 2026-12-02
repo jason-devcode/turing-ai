@@ -10,6 +10,7 @@ import ast
 import json
 import keyword
 import re
+import shlex
 import sys
 import textwrap
 import unicodedata
@@ -320,16 +321,81 @@ def _coincide(obtenido: Any, esperado: Any) -> bool:
 TIPOS_FUNCION = ("calculo", "entrada_salida")
 
 
+_SIN_EFECTO = {"", "nada", "nada (none)", "none", "ninguno", "ninguna", "no", "n/a", "-", "sin efecto", "sin efectos", "no tiene"}
+
+
+def _efecto_real(efecto: str) -> str:
+    """Las formas de decir «ninguno» ('nada (None)', 'ninguno', '') no son un efecto."""
+    return "" if efecto.strip().strip(".").lower() in _SIN_EFECTO else efecto.strip()
+
+
 def _tipo_funcion(tipo: Any, efecto: str) -> str:
-    """ADR 0030: tipo de función del plan. Sin tipo válido, la presencia de 'efecto' decide."""
+    """ADR 0030: el tipo lo decide el motor a partir de lo que el modelo describe: si la función tiene un efecto
+    (lee o escribe fuera), es de entrada_salida aunque la etiqueta diga 'calculo' (el modelo etiqueta mal, pero
+    describe bien el efecto). La etiqueta solo cuenta cuando no hay efecto."""
+    if _efecto_real(efecto):
+        return "entrada_salida"
     t = normalize_ident(tipo) if isinstance(tipo, str) else None
-    if t in TIPOS_FUNCION:
-        return t
-    return "entrada_salida" if efecto else "calculo"
+    return t if t in TIPOS_FUNCION else "calculo"
+
+
+ARQUETIPOS = ("biblioteca", "cli")
+FIRMA_MAIN = "main(argv: list[str]) -> int"
+CONTRATO_ARGV = ("argv son las palabras de la orden SIN el nombre del programa: argv[0] es la orden "
+                 "(por ejemplo, para 'alta A1 Mesa 50 3', argv es ['alta', 'A1', 'Mesa', '50', '3']).")
+
+
+def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str]) -> tuple[Any, bool]:
+    """ADR 0034: en una aplicación de línea de órdenes, la interfaz la fija el motor: cli.main(argv: list[str]) -> int.
+    El modelo describe qué hace; el nombre, el módulo y la firma no los elige él. Devuelve (módulos, se_añadió_main)."""
+    if not isinstance(modulos, list):
+        return modulos, False
+    # La ubicación de main es del arquetipo: un main en otro módulo se mueve a cli (no se duplica).
+    movida = None
+    for m in modulos:
+        if isinstance(m, dict) and normalize_ident(m.get("nombre")) != "cli":
+            fns_m = [f for f in (m.get("funciones") or []) if isinstance(f, dict)]
+            mains = [f for f in fns_m if normalize_ident(f.get("nombre")) == "main"]
+            if mains and movida is None:
+                movida = mains[0]
+                m["funciones"] = [f for f in fns_m if f is not movida]
+                normalizaciones.append(f"arquetipo cli: main se mueve del módulo {m.get('nombre')} a cli")
+    modulos = [m for m in modulos if not (isinstance(m, dict) and isinstance(m.get("funciones"), list) and not m["funciones"])]
+    cli = next((m for m in modulos if isinstance(m, dict) and normalize_ident(m.get("nombre")) == "cli"), None)
+    if cli is not None and movida is not None:
+        cli["funciones"] = [f for f in (cli.get("funciones") or []) if normalize_ident(f.get("nombre")) != "main"] + [movida]
+    elif movida is not None:
+        cli = {"nombre": "cli", "proposito": "interfaz de línea de órdenes", "funciones": [movida]}
+        modulos = [*modulos, cli]
+    if cli is None:
+        cli = {"nombre": "cli", "proposito": "interfaz de línea de órdenes", "funciones": []}
+        modulos = [*modulos, cli]
+        normalizaciones.append("arquetipo cli: se añade el módulo cli")
+    fns = [f for f in (cli.get("funciones") or []) if isinstance(f, dict)]
+    main = next((f for f in fns if normalize_ident(f.get("nombre")) == "main"), None)
+    anadida = False
+    if main is None and len(fns) == 1:
+        main = fns[0]
+        normalizaciones.append(f"arquetipo cli: {main.get('nombre')} → main (la interfaz la fija el arquetipo)")
+    if main is None:
+        main = {"descripcion": "Interpreta la orden recibida en argv, opera sobre los datos y escribe el resultado por la salida estándar."}
+        fns.append(main)
+        anadida = True
+        normalizaciones.append("arquetipo cli: se añade cli.main")
+    descripcion = str(main.get("descripcion") or "").strip()
+    if CONTRATO_ARGV not in descripcion:
+        descripcion = f"{descripcion} {CONTRATO_ARGV}".strip()
+    main.update(nombre="main", firma=FIRMA_MAIN, tipo="entrada_salida", formula="", descripcion=descripcion,
+                devuelve="código de salida: 0 si la orden va bien y 1 si hay un error")
+    if not _efecto_real(str(main.get("efecto") or "")):
+        main["efecto"] = "lee la orden de argv, carga y guarda los datos que use y escribe los mensajes por la salida estándar"
+    cli["funciones"] = fns
+    return modulos, anadida
 
 
 def validar_plan(
     ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
+    arquetipo: Any = None,
 ) -> dict[str, Any]:
     """Valida el plan del LLM. Normaliza lo mecánico (ADR 0014) y devuelve errores concretos del resto."""
     errores: list[str] = []
@@ -348,7 +414,14 @@ def validar_plan(
     vistos_fn: set[str] = set()
     modulos = _fusionar_modulos(modulos, normalizaciones)
     modulos = _deduplicar_funciones(modulos, normalizaciones)
+    arquetipo = normalize_ident(arquetipo) if isinstance(arquetipo, str) else None
+    arquetipo = arquetipo if arquetipo in ARQUETIPOS else "biblioteca"
+    main_anadida = False
+    if arquetipo == "cli":
+        modulos, main_anadida = _aplicar_arquetipo_cli(modulos, normalizaciones)
     limite = max_funciones if isinstance(max_funciones, int) and not isinstance(max_funciones, bool) and max_funciones > 0 else None
+    if limite is not None and main_anadida:
+        limite += 1  # la función que añade el motor no cuenta contra el límite del modelo
     if limite is not None:
         modulos = _fusionar_variantes(modulos, limite, normalizaciones)
     propuestas = [f for m in (modulos if isinstance(modulos, list) else []) if isinstance(m, dict)
@@ -398,6 +471,9 @@ def validar_plan(
             retorno = ast.unparse(node.returns) if node.returns is not None else ""
             efecto = str(fn.get("efecto") or "").strip()
             tipo = _tipo_funcion(fn.get("tipo"), efecto)  # ADR 0030: núcleo puro (calculo) o borde (entrada_salida)
+            if tipo == "entrada_salida" and normalize_ident(fn.get("tipo")) == "calculo":
+                normalizaciones.append(f"{where} ({nombre}): tipo 'calculo' → 'entrada_salida' (declara un efecto: {efecto[:60]})")
+            efecto = _efecto_real(efecto)
             if tipo == "entrada_salida" and len(efecto) < 10:
                 errores.append(f"{where} ({nombre}): es de entrada_salida y falta 'efecto': qué lee o escribe y dónde; por ejemplo 'escribe el inventario como JSON en el fichero ruta'")
                 continue
@@ -409,7 +485,7 @@ def validar_plan(
             if len(devuelve) < 10:
                 errores.append(f"{where} ({nombre}): falta 'devuelve', qué devuelve y en qué unidades; por ejemplo 'importe del descuento en euros' o 'True si la línea es válida'")
                 continue
-            if retorno in _NUMERICOS and not _UNIDADES.search(devuelve):
+            if tipo == "calculo" and retorno in _NUMERICOS and not _UNIDADES.search(devuelve):  # ADR 0030: unidades, solo en el núcleo
                 errores.append(f"{where} ({nombre}): devuelve {retorno} pero 'devuelve' no indica la unidad o escala ('{devuelve}'); por ejemplo 'importe en euros', 'porcentaje entre 0 y 100' o 'fracción entre 0 y 1'")
                 continue
             firma = ast.unparse(node).split("\n")[0].removeprefix("def ").rstrip(":")
@@ -487,6 +563,7 @@ def validar_plan(
         "errores": errores,
         "normalizaciones": normalizaciones,
         "paquete": paquete if ok else None,
+        "arquetipo": arquetipo,
         "descripcion": str(descripcion or ""),
         "modulos": sorted(vistos_mod) if ok else [],
         "funciones": funciones if ok else [],
@@ -811,7 +888,7 @@ def tests_desde_ejemplos(ctx: ToolContext, fn: Any, casos: Any = None) -> dict[s
     return res
 
 
-_TEST_DEL_PLAN = re.compile(r"_ejemplo_\d+$")
+_TEST_DEL_PLAN = re.compile(r"(_ejemplo_\d+|^test_escenario_\d+)$")  # protegidos: ejemplos del plan (ADR 0019) y escenarios (ADR 0033)
 
 
 # --- Implementación y corrección -----------------------------------------------------------
@@ -843,9 +920,36 @@ def contexto_funcion(ctx: ToolContext, fn: Any, funciones: Any = None) -> dict[s
     test_text = ctx.read_text(fn["test_archivo"]) if ctx.safe_path(fn["test_archivo"]).is_file() else ""
     pattern = re.compile(rf"\b{re.escape(fn['nombre'])}\b")
     tests = [b.content for b in parse_blocks(test_text, fn["test_archivo"]) if b.kind == "method" and pattern.search(b.content)]
+    # ADR 0033: los tests de aceptación (escenarios del usuario) que ejercitan la función también guían su implementación:
+    # contienen la especificación exacta de la interfaz (órdenes y mensajes) copiada del contexto.
+    if ctx.safe_path(ARCHIVO_ESCENARIOS).is_file():
+        tests += [b.content for b in parse_blocks(ctx.read_text(ARCHIVO_ESCENARIOS), ARCHIVO_ESCENARIOS)
+                  if b.kind == "method" and b.path.split(".")[-1].startswith("test_escenario_") and pattern.search(b.content)]
     otras = [b.signature for b in parse_blocks(ctx.read_text(fn["archivo"]), fn["archivo"]) if b.kind == "function" and b.path != fn["nombre"]]
     return {"ok": True, "stub": stub["content"], "hash": stub["hash"], "tests": tests, "otras_funciones": otras,
             "catalogo": catalogo(funciones, excluir=fn["nombre"])}
+
+
+def _sin_imports_del_plan(text: str, tree: ast.Module, nombres_plan: set[str]) -> tuple[str, ast.Module]:
+    """Quita de los import que escribe el modelo (arriba o dentro de la función) los nombres de funciones del plan; el
+    motor añade después el import correcto de las que se llaman. Los demás nombres de cada import se conservan."""
+    lines = text.splitlines(keepends=True)
+    cambios: list[tuple[int, int, str]] = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and any(a.name in nombres_plan for a in n.names):
+            restantes = [a for a in n.names if a.name not in nombres_plan]
+            sangria = lines[n.lineno - 1][: len(lines[n.lineno - 1]) - len(lines[n.lineno - 1].lstrip())]
+            nueva = f"{sangria}{ast.unparse(ast.ImportFrom(module=n.module, names=restantes, level=n.level))}\n" if restantes else ""
+            cambios.append((n.lineno, n.end_lineno or n.lineno, nueva))
+    if not cambios:
+        return text, tree
+    for inicio, fin, nueva in sorted(cambios, reverse=True):
+        lines[inicio - 1 : fin] = [nueva] if nueva else []
+    nuevo = "".join(lines)
+    try:
+        return nuevo, ast.parse(nuevo)
+    except SyntaxError:  # p. ej. el import era la única sentencia de un bloque: se deja como estaba
+        return text, tree
 
 
 def _check_function(
@@ -860,6 +964,8 @@ def _check_function(
     tree, text, err = _normalize_code(codigo)
     if err:
         return err, "", []
+    if plan:  # ADR 0034: los imports de funciones del plan los decide el motor (sabe dónde está cada una)
+        text, tree = _sin_imports_del_plan(text, tree, set(plan))
     lines = text.splitlines(keepends=True)
     imports = [ast.unparse(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
     defs = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -1080,12 +1186,15 @@ def objetivo_obligado(ctx: ToolContext, descartados: Any, test: Any) -> str:
     2 correcciones del test sin efecto -> 'implementacion'."""
     if not isinstance(test, str):
         return "cualquiera"
+    protegido = bool(_TEST_DEL_PLAN.search(test.split(".")[-1]))  # ADR 0033: un test protegido nunca se corrige
     lista = [d for d in descartados if isinstance(d, str)] if isinstance(descartados, list) else []
     def fallidas(objetivo: str) -> int:
         return sum(1 for d in lista if d.startswith(f"{objetivo} en ") and f"no arregló {test} " in d)
     impl, reimpl, tests = fallidas("implementacion"), fallidas("reimplementacion"), fallidas("test")
     if impl >= 2 and reimpl == 0:
         return "reimplementar"
+    if protegido:
+        return "implementacion"
     if impl >= 2 and tests < 2:
         return "test"
     if tests >= 2 and impl < 2:
@@ -1143,8 +1252,8 @@ def aplicar_correccion(
         if cambios:
             tree = ast.parse(text)
         nombre = info["test_bloque"].split(".")[-1]
-        if _TEST_DEL_PLAN.search(nombre):  # ADR 0019: los tests del plan no se tocan
-            return {"ok": False, "error": f"{nombre} sale de los ejemplos del plan y no se puede modificar: corrige la implementación"}
+        if _TEST_DEL_PLAN.search(nombre):  # ADR 0019/0033: los tests del plan y los escenarios del usuario no se tocan
+            return {"ok": False, "error": f"{nombre} sale del contexto del usuario (ejemplos o escenarios) y no se puede modificar: corrige la implementación"}
         en_codigo, body, _ = _bloque_de_tests(tree)
         defs = [n for n in body if isinstance(n, ast.FunctionDef) and n.name == nombre]
         if len(defs) != 1:
@@ -1163,6 +1272,172 @@ def aplicar_correccion(
         res.update(archivo=info["test_archivo"], objetivo="test", test=info.get("test"), normalizaciones=normalizaciones)
         return res
     return {"ok": False, "error": f"objetivo debe ser 'implementacion' o 'test', no {objetivo!r}"}
+
+
+# --- Escenarios del usuario como tests de aceptación (ADR 0033) --------------------------------
+
+MAX_ESCENARIOS = 5
+ARCHIVO_ESCENARIOS = "tests/test_escenarios.py"
+MAX_PASOS = 12
+_NUMERO = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?")
+
+
+def _numeros_del_texto(texto: str) -> set[float]:
+    return {float(m.group().replace(",", ".")) for m in _NUMERO.finditer(texto)}
+
+
+def _anclado(valor: Any, contexto: str, numeros: set[float]) -> str | None:
+    """None si todos los números y textos del valor aparecen en el contexto; si no, el primero que no aparece."""
+    if isinstance(valor, bool) or valor is None:
+        return None
+    if isinstance(valor, (int, float)):
+        return None if any(abs(valor - n) < 1e-9 for n in numeros) else repr(valor)
+    if isinstance(valor, str):
+        return None if valor in contexto else repr(valor)
+    if isinstance(valor, dict):
+        for k, v in valor.items():
+            if (err := _anclado(k, contexto, numeros) or _anclado(v, contexto, numeros)):
+                return err
+        return None
+    if isinstance(valor, (list, tuple, set)):
+        for v in valor:
+            if (err := _anclado(v, contexto, numeros)):
+                return err
+        return None
+    return repr(valor)
+
+
+def validar_escenarios(ctx: ToolContext, escenarios: Any, funciones: Any, contexto: Any) -> dict[str, Any]:
+    """ADR 0033/0034: valida los escenarios de una CLI traducidos a pasos {orden, salida, codigo_salida}. El modelo solo
+    copia textos del escenario: la orden y la salida deben aparecer tal cual en el contexto, y el código de salida, si
+    se indica, también. El motor construye la llamada main(argv)."""
+    texto = " ".join(str(contexto or "").split())
+    numeros = _numeros_del_texto(texto)
+    if "main" not in _plan_por_nombre(funciones):
+        return {"ok": False, "error": "el plan no tiene la función main de la CLI", "escenarios": []}
+    if not isinstance(escenarios, list):
+        return {"ok": False, "error": "escenarios debe ser una lista (vacía si el contexto no tiene escenarios de uso)", "escenarios": []}
+    if len(escenarios) > MAX_ESCENARIOS:
+        return {"ok": False, "error": f"como máximo {MAX_ESCENARIOS} escenarios", "escenarios": []}
+    limpios: list[dict[str, Any]] = []
+    for i, esc in enumerate(escenarios, start=1):
+        pasos = esc.get("pasos") if isinstance(esc, dict) else None
+        if not isinstance(pasos, list) or not pasos:
+            return {"ok": False, "error": f"el escenario {i} no tiene pasos", "escenarios": []}
+        if len(pasos) > MAX_PASOS:
+            return {"ok": False, "error": f"el escenario {i} tiene más de {MAX_PASOS} pasos", "escenarios": []}
+        pasos_ok: list[dict[str, Any]] = []
+        for j, paso in enumerate(pasos, start=1):
+            donde = f"escenario {i}, paso {j}"
+            if not isinstance(paso, dict):
+                return {"ok": False, "error": f"{donde}: debe ser un objeto", "escenarios": []}
+            orden = " ".join(str(paso.get("orden") or "").split()).strip("`'\"")
+            salida = " ".join(str(paso.get("salida") or "").split()).strip("`'\"")
+            codigo = str(paso.get("codigo_salida") or "").strip()
+            if not orden:
+                return {"ok": False, "error": f"{donde}: falta la orden que escribe el usuario", "escenarios": []}
+            if orden not in texto:
+                return {"ok": False, "error": f"{donde}: la orden '{orden}' no aparece tal cual en el contexto: cópiala del escenario", "escenarios": []}
+            try:
+                argv = shlex.split(orden)
+            except ValueError:
+                return {"ok": False, "error": f"{donde}: la orden '{orden}' tiene comillas sin cerrar", "escenarios": []}
+            limpio: dict[str, Any] = {"llamada": f"main({argv!r})", "orden": orden}
+            if salida:
+                if salida not in texto:
+                    return {"ok": False, "error": f"{donde}: la salida '{salida}' no aparece tal cual en el contexto: copia el texto exacto del escenario", "escenarios": []}
+                limpio["salida"] = salida
+            if codigo:
+                if not re.fullmatch(r"-?\d+", codigo):
+                    return {"ok": False, "error": f"{donde}: codigo_salida debe ser un número entero (0 si va bien, 1 si hay error) o vacío", "escenarios": []}
+                if (falta := _anclado(int(codigo), texto, numeros)):
+                    return {"ok": False, "error": f"{donde}: el código de salida {falta} no aparece en el contexto", "escenarios": []}
+                limpio["resultado"] = int(codigo)
+            if "salida" not in limpio and "resultado" not in limpio:
+                return {"ok": False, "error": f"{donde}: el paso no comprueba nada: indica la salida que el escenario dice que se ve", "escenarios": []}
+            pasos_ok.append(limpio)
+        limpios.append({"nombre": str(esc.get("nombre") or f"escenario {i}")[:120], "pasos": pasos_ok})
+    return {"ok": True, "error": None, "escenarios": limpios}
+
+
+def generar_tests_escenarios(ctx: ToolContext, escenarios: Any, funciones: Any) -> dict[str, Any]:
+    """ADR 0033: escribe tests/test_escenarios.py con los escenarios validados, sin LLM. Cada escenario se ejecuta en su
+    propio directorio temporal (los ficheros de datos empiezan vacíos) y captura la salida por consola."""
+    if not isinstance(escenarios, list) or not escenarios:
+        return {"ok": True, "error": None, "escenarios": 0, "archivo": None}
+    plan = _plan_por_nombre(funciones)
+    usadas = sorted({ast.parse(p["llamada"], mode="eval").body.func.id for e in escenarios for p in e["pasos"]})
+    por_modulo: dict[str, list[str]] = {}
+    for nombre in usadas:
+        por_modulo.setdefault(_modulo(plan[nombre]), []).append(nombre)
+    lineas = [
+        '"""Escenarios de uso del contexto del usuario (ADR 0033): los genera el motor y no se modifican."""',
+        "",
+        "import contextlib",
+        "import difflib",
+        "import io",
+        "import os",
+        "import tempfile",
+        "import unittest",
+        "",
+        *[f"from {mod} import {', '.join(nombres)}" for mod, nombres in sorted(por_modulo.items())],
+        "",
+        "",
+        "def _casi_igual(a, b):",
+        "    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):",
+        "        return abs(a - b) <= 0.006",
+        "    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):",
+        "        return len(a) == len(b) and all(_casi_igual(x, y) for x, y in zip(a, b))",
+        "    if isinstance(a, dict) and isinstance(b, dict):",
+        "        return a.keys() == b.keys() and all(_casi_igual(a[k], b[k]) for k in a)",
+        "    return a == b",
+        "",
+        "",
+        "def _diferencia(orden, esperado, salida):",
+        '    """Mensaje de fallo útil: la línea escrita más parecida a la esperada y el fragmento en que difieren."""',
+        "    lineas = [l for l in salida.splitlines() if l.strip()] or ['(nada)']",
+        "    parecida = max(lineas, key=lambda l: difflib.SequenceMatcher(None, l, esperado).ratio())",
+        "    m = difflib.SequenceMatcher(None, esperado, parecida)",
+        "    trozos = [f'{esperado[a1:a2]!r} → {parecida[b1:b2]!r}' for op, a1, a2, b1, b2 in m.get_opcodes() if op != 'equal']",
+        "    return (f'la orden {orden!r} debía escribir {esperado!r} y escribió {parecida!r}'",
+        "            + (f' (difieren en: {\", \".join(trozos)})' if trozos and parecida != '(nada)' else ''))",
+        "",
+        "",
+        "class TestEscenarios(unittest.TestCase):",
+        "    def setUp(self):",
+        "        self._previo = os.getcwd()",
+        "        self._tmp = tempfile.TemporaryDirectory()",
+        "        os.chdir(self._tmp.name)",
+        "",
+        "    def tearDown(self):",
+        "        os.chdir(self._previo)",
+        "        self._tmp.cleanup()",
+    ]
+    for i, esc in enumerate(escenarios, start=1):
+        lineas += ["", f"    def test_escenario_{i}(self):", f"        {esc['nombre']!r}"]
+        for j, paso in enumerate(esc["pasos"], start=1):
+            destino = paso.get("como") or f"_r{j}"
+            lineas.append(f"        # paso {j}")
+            lineas.append("        salida = io.StringIO()")
+            if "excepcion" in paso:
+                lineas += [
+                    "        with contextlib.redirect_stdout(salida):",
+                    f"            with self.assertRaises({paso['excepcion']}):",
+                    f"                {paso['llamada']}",
+                ]
+            else:
+                lineas += ["        with contextlib.redirect_stdout(salida):", f"            {destino} = {paso['llamada']}"]
+                if "resultado" in paso:
+                    mensaje = f"{paso['llamada']}: el escenario dice {paso['resultado']!r} y devolvió "
+                    lineas.append(f"        self.assertTrue(_casi_igual({destino}, {paso['resultado']!r}), {mensaje!r} + repr({destino}))")
+            if "salida" in paso:
+                orden = paso.get("orden") or paso["llamada"]
+                lineas.append(f"        self.assertIn({paso['salida']!r}, salida.getvalue(), "
+                              f"_diferencia({orden!r}, {paso['salida']!r}, salida.getvalue()))")
+    lineas += ["", "", 'if __name__ == "__main__":', "    unittest.main()", ""]
+    res = write_file(ctx, ARCHIVO_ESCENARIOS, "\n".join(lineas), overwrite=True)
+    res.update(escenarios=len(escenarios), archivo=ARCHIVO_ESCENARIOS)
+    return res
 
 
 # --- Red de negocio del proyecto (ADR 0011) ----------------------------------------------------
@@ -1322,6 +1597,8 @@ def register(registry: ToolRegistry) -> None:
     registry.register("elegir_fallo", elegir_fallo)
     registry.register("crear_estructura", crear_estructura, effect="write")
     registry.register("insertar_test", insertar_test, effect="write")
+    registry.register("validar_escenarios", validar_escenarios)
+    registry.register("generar_tests_escenarios", generar_tests_escenarios, effect="write")
     registry.register("tests_desde_ejemplos", tests_desde_ejemplos, effect="write")
     registry.register("validar_ejemplos", validar_ejemplos)
     registry.register("catalogo_plan", catalogo_plan)

@@ -1,0 +1,8 @@
+{
+  "id": "registrar_escenarios_sin_comprobar",
+  "description": "La traducción de los escenarios no fue válida: quedan sin comprobar y el resultado lo dice (no se oculta).",
+  "writes": {
+    "escenarios.sin_comprobar": "true"
+  },
+  "conclusion": "ESCENARIOS SIN COMPROBAR: {get('escenarios.resultado.error')}"
+}

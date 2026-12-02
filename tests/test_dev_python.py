@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 PLAN = {
     "paquete": "calculos",
     "descripcion": "Operaciones de ejemplo",
+    "arquetipo": "biblioteca",
     "modulos": [{
         "nombre": "aritmetica",
         "proposito": "operaciones",
@@ -99,6 +100,9 @@ class FakeDevLLM:
                 "si_cumple": "El valor es positivo.",
                 "si_incumple": "El valor no es positivo.",
             })
+        if "escenarios de uso" in system:
+            self.calls.append("escenarios")
+            return json.dumps({"escenarios": getattr(self, "escenarios", [])})  # ADR 0033: sin escenarios salvo que el test los dé
         raise AssertionError(f"célula no reconocida: {system[:200]}")
 
 
@@ -125,7 +129,7 @@ class DevPythonFlowTest(unittest.TestCase):
         generated = Engine(load_domain(project / "brain")).run()
         self.assertEqual(generated.errors, [])
         self.assertIn("1 de 1 reglas se cumplen", generated.report())
-        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # ADR 0023; revisión desactivada por defecto (ADR 0026)
+        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # ADR 0023; sin escenarios en una biblioteca (ADR 0034)
         self.assertIn("Tests: 2/2 pasan", result.conclusions[-1].text)
 
     def test_plan_errors_are_fed_back(self):
@@ -562,7 +566,7 @@ class H014Test(unittest.TestCase):
         info = {"ok": True, "test_archivo": "tests/t.py", "test_bloque": "TestP.test_iva_ejemplo_2", "test_hash": "x"}
         res = self.tools.aplicar_correccion(None, info, "test", "def test_iva_ejemplo_2(self):\n    self.assertTrue(True)\n")
         self.assertFalse(res["ok"])
-        self.assertIn("sale de los ejemplos del plan", res["error"])
+        self.assertIn("sale del contexto del usuario", res["error"])
 
     def test_plan_examples_are_kept_as_guidance(self):
         # ADR 0023: los ejemplos del plan vuelven a ser orientativos (texto sin validar) para escribir_test.
@@ -1105,6 +1109,23 @@ class NucleoYBordesTest(unittest.TestCase):
         self.assertTrue(ok["ok"], ok["errores"])
         self.assertEqual(ok["funciones"][0]["efecto"], "")
 
+    def test_engine_decides_the_type_from_the_declared_effect(self):
+        # el modelo etiquetó la CLI como 'calculo' pero describió su efecto (peldaño 8)
+        res = self._plan(tipo="calculo", nombre="ejecutar", firma="ejecutar(argv: list[str]) -> int",
+                         devuelve="código de salida (0 o 1)", efecto="Escribe mensajes de salida según la orden")
+        self.assertTrue(res["ok"], res["errores"])
+        self.assertEqual(res["funciones"][0]["tipo"], "entrada_salida")
+        self.assertTrue(any("'calculo' → 'entrada_salida'" in n for n in res["normalizaciones"]))
+        nada = self._plan(tipo="calculo", nombre="total", firma="total(xs: list) -> float", devuelve="total en euros", efecto="nada (None)")
+        self.assertEqual((nada["funciones"][0]["tipo"], nada["funciones"][0]["efecto"]), ("calculo", ""))
+
+    def test_io_function_returning_a_status_code_needs_no_units(self):
+        ok = self._plan(tipo="entrada_salida", nombre="main", firma="main(argv: list[str]) -> int",
+                        devuelve="código de salida (0 si va bien, 1 si hay error)", efecto="escribe mensajes por la salida estándar")
+        self.assertTrue(ok["ok"], ok["errores"])
+        calculo = self._plan(tipo="calculo", nombre="total", firma="total(xs: list) -> float", devuelve="el total calculado")
+        self.assertIn("no indica la unidad", calculo["errores"][0])  # en el núcleo, la unidad sigue siendo obligatoria
+
     def test_stub_documents_the_effect(self):
         fn = self._plan(tipo="entrada_salida", efecto="escribe los datos como JSON en el fichero ruta")["funciones"][0]
         self.assertIn("Efecto: escribe los datos como JSON", self.tools._stub(fn))
@@ -1237,3 +1258,153 @@ class FormulasVerificadasTest(unittest.TestCase):
                {"nombre": "g", "modulo": "m", "tipo": "calculo", "firma": "g(x: float) -> float", "formula": "",
                 "ejemplos": []}]
         self.assertEqual(tools._verificar_formulas(fns), [])  # g no tiene fórmula: f no es verificable
+
+
+class EscenariosTest(unittest.TestCase):
+    """ADR 0033/0034: en una CLI, los escenarios del contexto son pasos (orden, salida, código) copiados del contexto,
+    convertidos por el motor en tests de aceptación protegidos."""
+
+    CONTEXTO = ("Un día normal: el dependiente escribe `valor` y ve `Valor del almacén: 0.0 €`. Da de alta una mesa con "
+                "`alta A1 Mesa 50 3` y ve `Producto A1 dado de alta`. Si repite `alta A1 Mesa 50 3`, ve "
+                "`Error: no se pudo dar de alta A1` y la orden devuelve 1.")
+    FUNCIONES = [{"nombre": "main", "modulo": "cli", "firma": "main(argv: list[str]) -> int", "archivo": "pkg/cli.py"}]
+
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def _validar(self, pasos):
+        return self.tools.validar_escenarios(None, [{"nombre": "día normal", "pasos": pasos}], self.FUNCIONES, self.CONTEXTO)
+
+    def test_valid_translation_builds_main_calls(self):
+        res = self._validar([{"orden": "valor", "salida": "Valor del almacén: 0.0 €", "codigo_salida": ""},
+                             {"orden": "alta A1 Mesa 50 3", "salida": "`Error: no se pudo dar de alta A1`", "codigo_salida": "1"}])
+        self.assertTrue(res["ok"], res["error"])
+        pasos = res["escenarios"][0]["pasos"]
+        self.assertEqual(pasos[0]["llamada"], "main(['valor'])")
+        self.assertEqual((pasos[1]["llamada"], pasos[1]["resultado"]), ("main(['alta', 'A1', 'Mesa', '50', '3'])", 1))
+
+    def test_invented_values_are_rejected(self):
+        casos = [
+            ({"orden": "alta B9 Silla 5 1", "salida": "Producto B9 dado de alta"}, "la orden 'alta B9 Silla 5 1' no aparece"),
+            ({"orden": "valor", "salida": "Valor del almacén: 99.0 €"}, "no aparece tal cual en el contexto"),
+            ({"orden": "valor", "codigo_salida": "7"}, "el código de salida 7 no aparece"),
+            ({"orden": "valor", "codigo_salida": "uno"}, "debe ser un número entero"),
+            ({"orden": "valor"}, "no comprueba nada"),
+            ({"orden": "", "salida": "Producto A1 dado de alta"}, "falta la orden"),
+        ]
+        for paso, mensaje in casos:
+            with self.subTest(paso=paso):
+                res = self._validar([paso])
+                self.assertFalse(res["ok"])
+                self.assertIn(mensaje, res["error"])
+
+    def _proyecto(self, main_ok):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_esc_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        valor = "0.0" if main_ok else "1.0"
+        write_file(ctx, "pkg/cli.py", f"def main(argv):\n    if argv == ['valor']:\n        print('Valor del almacén: {valor} €')\n        return 0\n    return 1\n")
+        write_file(ctx, "tests/__init__.py", "")
+        validado = self._validar([{"orden": "valor", "salida": "Valor del almacén: 0.0 €", "codigo_salida": ""}])
+        res = self.tools.generar_tests_escenarios(ctx, validado["escenarios"], self.FUNCIONES)
+        self.assertTrue(res["ok"], res)
+        return ctx
+
+    def test_generated_acceptance_tests_detect_a_wrong_program(self):
+        from braincontext.codetools import run_tests
+
+        self.assertTrue(run_tests(self._proyecto(main_ok=True))["ok"])
+        mal = run_tests(self._proyecto(main_ok=False))
+        self.assertFalse(mal["ok"])
+        self.assertIn("test_escenario_1", mal["fallos"][0]["test"])
+        self.assertIn("la orden 'valor' debía escribir 'Valor del almacén: 0.0 €' y escribió 'Valor del almacén: 1.0 €'", mal["fallos"][0]["mensaje"])
+        self.assertIn("difieren en: '0' → '1'", mal["fallos"][0]["mensaje"])
+
+    def test_scenario_tests_are_protected(self):
+        self.assertTrue(self.tools._TEST_DEL_PLAN.search("test_escenario_3"))
+        descartados = ["implementacion en f no arregló tests.test_escenarios.TestEscenarios.test_escenario_1 (siguió fallando)"] * 2
+        descartados.append("reimplementacion en f no arregló tests.test_escenarios.TestEscenarios.test_escenario_1 (siguió fallando)")
+        self.assertEqual(self.tools.objetivo_obligado(None, descartados, "tests.test_escenarios.TestEscenarios.test_escenario_1"), "implementacion")
+
+
+class ArquetipoCliTest(unittest.TestCase):
+    """ADR 0034: en una CLI, la interfaz main(argv: list[str]) -> int la fija el motor."""
+
+    def _plan(self, funciones_cli, arquetipo="cli", limite=None):
+        modulos = [{"nombre": "inventario", "funciones": [
+            {"nombre": "valor", "tipo": "calculo", "firma": "valor(inv: list) -> float", "descripcion": "x", "devuelve": "valor en euros", "ejemplos": []}]}]
+        if funciones_cli is not None:
+            modulos.append({"nombre": "cli", "funciones": funciones_cli})
+        return _dev_tools().validar_plan(None, paquete="tienda", modulos=modulos, arquetipo=arquetipo, max_funciones=limite)
+
+    def test_the_only_cli_function_becomes_main(self):
+        res = self._plan([{"nombre": "ejecutar_orden", "tipo": "calculo", "firma": "ejecutar_orden(orden: str, args: list[str]) -> int",
+                           "descripcion": "Interpreta la orden", "devuelve": "código (0 o 1)", "efecto": "nada (None)"}])
+        self.assertTrue(res["ok"], res["errores"])
+        main = next(f for f in res["funciones"] if f["modulo"] == "cli")
+        self.assertEqual((main["nombre"], main["firma"], main["tipo"]), ("main", "main(argv: list[str]) -> int", "entrada_salida"))
+        self.assertTrue(main["descripcion"].startswith("Interpreta la orden"))  # lo que describe el modelo se conserva
+        self.assertIn("argv[0] es la orden", main["descripcion"])  # y el arquetipo fija el contrato de argv
+        self.assertEqual(res["arquetipo"], "cli")
+
+    def test_missing_cli_module_is_added_without_counting_against_the_limit(self):
+        res = self._plan(None, limite=1)
+        self.assertTrue(res["ok"], res["errores"])
+        self.assertIn("main", [f["nombre"] for f in res["funciones"]])
+
+    def test_main_in_another_module_is_moved_to_cli(self):
+        tools = _dev_tools()
+        res = tools.validar_plan(None, paquete="tienda", arquetipo="cli", modulos=[
+            {"nombre": "inventario", "funciones": [{"nombre": "valor", "tipo": "calculo", "firma": "valor(inv: list) -> float",
+                                                   "descripcion": "x", "devuelve": "valor en euros", "ejemplos": []}]},
+            {"nombre": "main", "funciones": [{"nombre": "main", "firma": "main(args) -> int", "descripcion": "Interpreta órdenes",
+                                             "devuelve": "código", "efecto": "escribe mensajes"}]}])
+        self.assertTrue(res["ok"], res["errores"])
+        self.assertEqual(sorted(res["modulos"]), ["cli", "inventario"])
+        self.assertEqual([f["modulo"] for f in res["funciones"] if f["nombre"] == "main"], ["cli"])
+
+    def test_library_plans_are_untouched(self):
+        res = self._plan(None, arquetipo="biblioteca")
+        self.assertEqual([f["nombre"] for f in res["funciones"]], ["valor"])
+        self.assertEqual(res["arquetipo"], "biblioteca")
+
+
+class ImportsYAceptacionTest(unittest.TestCase):
+    """ADR 0034 (imports del plan los decide el motor) y ADR 0033 (la implementación ve sus tests de aceptación)."""
+
+    PLAN = [
+        {"nombre": "cargar_inventario", "modulo": "almacen", "archivo": "tienda/almacen.py", "firma": "cargar_inventario(ruta: str) -> list"},
+        {"nombre": "valor", "modulo": "inventario", "archivo": "tienda/inventario.py", "firma": "valor(inv: list) -> float"},
+        {"nombre": "main", "modulo": "cli", "archivo": "tienda/cli.py", "firma": "main(argv: list[str]) -> int",
+         "test_archivo": "tests/test_cli.py", "test_clase": "TestCli"},
+    ]
+
+    def test_plan_imports_from_the_wrong_module_are_replaced(self):
+        tools = _dev_tools()
+        codigo = ("import json\nfrom tienda.inventario import valor, cargar_inventario\n\ndef main(argv):\n"
+                  "    from tienda.inventario import cargar_inventario, valor\n    import os\n"
+                  "    print(valor(cargar_inventario('tienda.json')), json, os)\n    return 0\n")
+        err, source, imports = tools._check_function(codigo, "main", ["argv"], tools._plan_por_nombre(self.PLAN), "tienda/cli.py")
+        self.assertIsNone(err)
+        self.assertNotIn("from tienda.inventario import cargar_inventario", source + "".join(imports))
+        self.assertIn("import os", source)  # lo que no es del plan se conserva
+        self.assertIn("import json", imports)
+        self.assertIn("from tienda.almacen import cargar_inventario", imports)  # el correcto, del plan
+        self.assertIn("from tienda.inventario import valor", imports)
+
+    def test_implementation_sees_the_acceptance_tests_of_its_function(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_acc_")))
+        write_file(ctx, "tienda/__init__.py", "")
+        write_file(ctx, "tienda/cli.py", 'def main(argv: list[str]) -> int:\n    """Interpreta la orden."""\n    raise NotImplementedError\n')
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_cli.py", "import unittest\n\nfrom tienda.cli import main\n\n\nclass TestCli(unittest.TestCase):\n    pass\n")
+        write_file(ctx, "tests/test_escenarios.py", (
+            "import unittest\n\nfrom tienda.cli import main\n\n\nclass TestEscenarios(unittest.TestCase):\n"
+            "    def test_escenario_1(self):\n        self.assertEqual(main(['valor']), 0)\n"))
+        info = _dev_tools().contexto_funcion(ctx, self.PLAN[2], self.PLAN)
+        self.assertTrue(any("main(['valor'])" in t for t in info["tests"]), info["tests"])

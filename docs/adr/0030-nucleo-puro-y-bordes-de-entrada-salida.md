@@ -26,7 +26,7 @@ El plan distingue dos tipos de función, siguiendo el patrón habitual de «núc
 Consecuencias en la red:
 
 - **`planificar`:** pide separar el núcleo puro de los bordes. Los bordes deben ser finos y delegar los cálculos en el núcleo.
-- **`validar_plan`:** valida cada tipo con su contrato. Para `calculo`, sigue exigiendo «devuelve» con unidades; para `entrada_salida`, exige `efecto` y permite que no devuelva nada.
+- **`validar_plan`:** valida cada tipo con su contrato. Para `calculo`, sigue exigiendo «devuelve» con unidades; para `entrada_salida`, exige `efecto` y permite que no devuelva nada. La exigencia de unidades (ADR 0017) es solo del núcleo: el `int` de una CLI es un código de salida, no una magnitud.
 - **Tests con imports de la biblioteca estándar:** se retira la regla «sin imports» de ADR 0014. Desde ADR 0029, ruff y la comprobación de importación ya validan los imports de forma estándar (F401, F821 e imports imposibles). Los imports que escriba el LLM se mueven a la cabecera del fichero de tests con `ensure_imports`, en vez de quitarlos. Los imports de funciones del plan siguen como hasta ahora.
 - **Tests de bordes:** el prompt de `escribir_test` indica que se usen ficheros y directorios temporales (`tempfile`) y no rutas fijas.
 

@@ -51,6 +51,7 @@ def metrics(result: RunResult, seconds: float) -> dict[str, Any]:
         "funciones": funciones,
         "tests_escritos": f.get("tests.escritos"),
         "sin_tests": list(f.get("tests.sin_tests") or []),
+        "escenarios": _escenarios(f),
         "implementadas": f.get("impl.hechas"),
         "tests": f"{f.get('pruebas.pasan', 0)}/{f.get('pruebas.total', 0)}",
         "vueltas_correccion": f.get("fase_correccion.loop.iteraciones"),
@@ -58,6 +59,17 @@ def metrics(result: RunResult, seconds: float) -> dict[str, Any]:
         "red_valida": bool(f.get("red.ok")),
         "errores": len(result.errors),
     }
+
+
+def _escenarios(f: dict) -> str:
+    """ADR 0033: escenarios del usuario cumplidos / comprobados ('—' si no hay; 'sin comprobar' si no se tradujeron)."""
+    if f.get("escenarios.sin_comprobar"):
+        return "sin comprobar"
+    tests = [t for t in (f.get("pruebas.tests") or []) if ".test_escenarios." in t]
+    if not tests:
+        return "—"
+    fallan = {x["test"] for x in (f.get("pruebas.fallos") or []) if ".test_escenarios." in x["test"]}
+    return f"{len(tests) - len(fallan)}/{len(tests)}"
 
 
 LABELS = {
@@ -71,6 +83,7 @@ LABELS = {
     "funciones": "Funciones en el plan",
     "tests_escritos": "Funciones con tests",
     "sin_tests": "Funciones sin tests",
+    "escenarios": "Escenarios del usuario cumplidos",
     "implementadas": "Funciones implementadas",
     "tests": "Tests en verde",
     "vueltas_correccion": "Vueltas de corrección",

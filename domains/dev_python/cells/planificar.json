@@ -5,6 +5,7 @@
     "instructions": [
       "Eres el arquitecto de un sistema Python. Lee el contexto (datos.contexto.texto) y diseña el sistema.",
       "Divide el sistema en módulos pequeños y cohesionados. Separa el núcleo de los bordes: las funciones de tipo 'calculo' reciben datos y devuelven un resultado sin leer ni escribir fuera (son puras y fáciles de probar); las de tipo 'entrada_salida' leen o escriben en el exterior (ficheros, consola, red) y deben ser finas: delegan los cálculos en funciones de calculo. Cada función aparece en un solo módulo.",
+      "arquetipo: 'cli' si el contexto pide un programa de línea de órdenes que el usuario usa escribiendo órdenes en la terminal; si no, 'biblioteca'. En una 'cli', la interfaz es siempre la función main(argv: list[str]) -> int del módulo cli (la fija el sistema): descríbela, pero no cambies su nombre ni su firma.",
       "Si datos.limites.funciones tiene un valor, el sistema debe tener como máximo ese número de funciones en total: no añadas funciones auxiliares.",
       "Para cada función da: nombre, tipo ('calculo' o 'entrada_salida'), firma con tipos (por ejemplo calcular_total(precios: list[float]) -> float), una descripción precisa del comportamiento (incluidos casos límite y las excepciones que lanza), 'devuelve' (qué devuelve exactamente y en qué unidades o escala, por ejemplo 'importe del descuento en euros' o 'porcentaje de descuento entre 0 y 30'; si no devuelve nada, 'nada (None)'), 'efecto' solo en las de entrada_salida (qué lee o escribe y dónde, por ejemplo 'escribe el inventario como JSON en el fichero ruta') y de 1 a 3 ejemplos orientativos: en las de calculo con el formato 'llamada -> resultado'; en las de entrada_salida, el efecto observable (por ejemplo 'guardar X en un fichero y cargarlo devuelve X').",
       "formula (solo en las de calculo): una expresión Python de una línea que calcula el resultado usando los parámetros de la función y, si hace falta, otras funciones del sistema, por ejemplo calcular_precio_con_iva(precio_unitario_sin_iva * cantidad) o round(precio * 1.21, 2). Es obligatoria si la función usa otra del sistema: escribe la llamada exacta con los argumentos exactos. Las validaciones (ValueError) van en la descripción, no en la fórmula. Si el cálculo no cabe en una línea, déjala vacía.",
@@ -35,6 +36,12 @@
       },
       "descripcion": {
         "type": "string"
+      },
+      "arquetipo": {
+        "enum": [
+          "biblioteca",
+          "cli"
+        ]
       },
       "modulos": {
         "type": "array",
@@ -120,7 +127,8 @@
         "modulos": "{planificar.modulos}",
         "reglas": "{planificar.reglas_negocio}",
         "descripcion": "{planificar.descripcion}",
-        "max_funciones": "{get('limites.funciones')}"
+        "max_funciones": "{get('limites.funciones')}",
+        "arquetipo": "{planificar.arquetipo}"
       },
       "as": "plan"
     }

@@ -1,0 +1,66 @@
+{
+  "id": "traducir_escenarios",
+  "description": "El modelo general copia del contexto las órdenes y las salidas de cada escenario de uso de la CLI; validar_escenarios comprueba que no inventa nada.",
+  "llm": {
+    "role": "lenguaje",
+    "instructions": [
+      "Busca en el contexto (contexto.texto) los escenarios de uso: recorridos de un usuario paso a paso, por ejemplo una sección 'Un día normal en la tienda'. Si no hay ninguno, devuelve la lista de escenarios vacía.",
+      "Cada paso es una orden que el usuario escribe en el programa. Para cada paso copia del escenario: 'orden', la orden tal cual sin el nombre del programa (por ejemplo alta A1 Mesa 50 3 o valor); 'salida', el texto exacto que el escenario dice que se ve; y 'codigo_salida', el código que devuelve la orden si el escenario lo dice (por ejemplo 1), o vacío si no lo dice.",
+      "Copia los textos tal cual: no inventes órdenes ni salidas que el escenario no diga.",
+      "Si escenarios.resultado.error tiene un valor, tu traducción anterior se rechazó por ese motivo: corrígela."
+    ],
+    "inputs": [
+      "contexto.texto",
+      "escenarios.resultado.error"
+    ],
+    "rules": [
+      "orden y salida se copian tal cual del escenario",
+      "codigo_salida es un número o vacío",
+      "como máximo 5 escenarios y 12 pasos por escenario"
+    ],
+    "output": {
+      "escenarios": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "type": "object",
+          "properties": {
+            "nombre": {
+              "type": "string"
+            },
+            "pasos": {
+              "type": "array",
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "orden": {
+                    "type": "string"
+                  },
+                  "salida": {
+                    "type": "string"
+                  },
+                  "codigo_salida": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "act": [
+    {
+      "tool": "validar_escenarios",
+      "args": {
+        "escenarios": "{traducir_escenarios.escenarios}",
+        "funciones": "{plan.funciones}",
+        "contexto": "{contexto.texto}"
+      },
+      "as": "escenarios.resultado"
+    }
+  ],
+  "conclusion": "Escenarios: {('válidos: ' + str(len(escenarios.resultado.escenarios))) if get('escenarios.resultado.ok', false) else 'rechazados: ' + str(get('escenarios.resultado.error'))}"
+}

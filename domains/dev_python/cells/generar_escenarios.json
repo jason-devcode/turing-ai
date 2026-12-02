@@ -1,0 +1,15 @@
+{
+  "id": "generar_escenarios",
+  "description": "ADR 0033: el motor escribe los tests de aceptación de los escenarios (protegidos: la corrección no los modifica).",
+  "act": [
+    {
+      "tool": "generar_tests_escenarios",
+      "args": {
+        "escenarios": "{escenarios.resultado.escenarios}",
+        "funciones": "{plan.funciones}"
+      },
+      "as": "escenarios.generados"
+    }
+  ],
+  "conclusion": "Escenarios de uso convertidos en tests de aceptación: {get('escenarios.generados.escenarios', 0)}."
+}
