@@ -308,6 +308,7 @@ BrainContext/
 
 El orden de trabajo es: **historia → PRD → ADRs → README → código**.
 
+- [Pendiente](docs/PENDIENTE.md): estado actual del trabajo, problemas abiertos y siguientes pasos.
 - [Historias](docs/historias/README.md): cada requisito tal como se dictó, cómo se interpretó y sus criterios de aceptación.
 - [PRD 0001 — Red de células contextuales deterministas](docs/prd/0001-red-de-celulas-deterministas.md) (implementado).
 - [PRD 0002 — Constructor de sistemas con LLMs pequeños](docs/prd/0002-constructor-de-sistemas-con-llms-pequenos.md) (implementado).

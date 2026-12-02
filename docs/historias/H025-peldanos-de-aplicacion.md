@@ -145,4 +145,6 @@ Cada fallo se reprodujo primero como caso concreto (con el plan y la semilla de 
 
 ## Trazabilidad
 
+- Estado y pendientes: [docs/PENDIENTE.md](../PENDIENTE.md).
+
 - [H021](H021-empezar-por-una-funcion.md) (peldaños 1–4), [H022](H022-parches-frente-a-soluciones.md) (capas 3 y 4), [H024](H024-modelos-de-4b.md).
