@@ -1043,3 +1043,22 @@ class Peldano4Test(unittest.TestCase):
         cmp = compare_runs(None, before, after)
         self.assertEqual(cmp["broken"], ["t.a", "u.c"])
         self.assertTrue(cmp["regression"])
+
+
+class AislamientoDeTestsTest(unittest.TestCase):
+    def test_tests_run_in_an_isolated_working_directory(self):
+        from braincontext.codetools import run_tests, write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_aisl_")))
+        write_file(ctx, "tienda.json", '["datos reales"]')
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_x.py", (
+            "import unittest\n\n\nclass TestX(unittest.TestCase):\n"
+            "    def test_escribe_ruta_relativa(self):\n"
+            "        with open('tienda.json', 'w') as f:\n            f.write('[]')\n"
+            "        self.assertTrue(True)\n"
+        ))
+        res = run_tests(ctx)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(ctx.read_text("tienda.json"), '["datos reales"]\n')  # los datos del proyecto no se tocan

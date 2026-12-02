@@ -297,7 +297,7 @@ def ensure_imports(ctx: ToolContext, file_path: str, imports: list[str]) -> dict
 # --- Ejecución de tests (efecto "exec") -----------------------------------------------
 
 _RUNNER = r"""
-import json, os, re, sys, traceback, unittest
+import json, os, re, shutil, sys, tempfile, traceback, unittest
 root = os.getcwd()
 def add(out, filename, line, function):
     fn = os.path.abspath(filename)
@@ -328,9 +328,17 @@ class R(unittest.TestResult):
         super().addFailure(test, err); self._add(test, err, "fail")
     def addError(self, test, err):
         super().addError(test, err); self._add(test, err, "error")
-suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2], top_level_dir=".")
+suite = unittest.defaultTestLoader.discover(os.path.join(root, sys.argv[1]), pattern=sys.argv[2], top_level_dir=root)
 r = R()
-suite.run(r)
+# Aislamiento: los tests se ejecutan en un directorio de trabajo temporal, así una ruta relativa
+# ('tienda.json') nunca toca los ficheros del proyecto (sus datos reales).
+aislado = tempfile.mkdtemp(prefix="bc_tests_")
+os.chdir(aislado)
+try:
+    suite.run(r)
+finally:
+    os.chdir(root)
+    shutil.rmtree(aislado, ignore_errors=True)
 sys.stdout.write("\n@@BRAINCONTEXT@@" + json.dumps({"total": r.testsRun, "tests": r.ids, "fallos": r.items}) + "\n")
 """
 
