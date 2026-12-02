@@ -459,7 +459,13 @@ def _normalize_code(codigo: Any) -> tuple[ast.Module | None, str, str | None]:
     try:
         return ast.parse(text), text, None
     except SyntaxError as exc:
-        return None, text, f"el código no compila (línea {exc.lineno}: {exc.msg})"
+        return None, text, f"el código no compila ({_linea_de_error(exc)})"
+
+
+def _linea_de_error(exc: SyntaxError) -> str:
+    """'línea N: mensaje: `código de esa línea`' — como un compilador, para que el reintento sepa qué cambiar."""
+    texto = (exc.text or "").strip()
+    return f"línea {exc.lineno}: {exc.msg}" + (f": `{texto[:120]}`" if texto else "")
 
 
 def _float_literal(node: ast.AST) -> bool:

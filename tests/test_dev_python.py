@@ -1062,3 +1062,10 @@ class AislamientoDeTestsTest(unittest.TestCase):
         res = run_tests(ctx)
         self.assertTrue(res["ok"], res)
         self.assertEqual(ctx.read_text("tienda.json"), '["datos reales"]\n')  # los datos del proyecto no se tocan
+
+
+class ErroresDeSintaxisTest(unittest.TestCase):
+    def test_syntax_errors_show_the_failing_line(self):
+        tools = _dev_tools()
+        _, _, err = tools._normalize_code("def test_a(self):\n    self.assertEqual(x, '[\n    1]')\n")
+        self.assertIn("`self.assertEqual(x, '[`", err)

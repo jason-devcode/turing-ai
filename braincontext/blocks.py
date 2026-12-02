@@ -383,6 +383,7 @@ def ensure_imports_in_text(text: str, blocks: list[Block], imports: list[str]) -
 def python_syntax_error(text: str) -> str | None:
     try:
         ast.parse(text)
-    except SyntaxError as exc:
-        return f"línea {exc.lineno}: {exc.msg}"
+    except SyntaxError as exc:  # con el texto de la línea, como un compilador
+        texto = (exc.text or "").strip()
+        return f"línea {exc.lineno}: {exc.msg}" + (f": `{texto[:120]}`" if texto else "")
     return None
