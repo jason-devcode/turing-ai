@@ -86,6 +86,7 @@ class OllamaClient:
             "tokens_respuesta": int(data.get("eval_count") or 0),
             "ventana": ventana,
             "ventana_justa": prompt + self.max_tokens > ventana,  # el prompt más la respuesta máxima no caben
+            "respuesta_cortada": data.get("done_reason") == "length",  # se paró en max_tokens: la respuesta está incompleta
             "carga_s": round((data.get("load_duration") or 0) / 1e9, 2),
             "total_s": round((data.get("total_duration") or 0) / 1e9, 2),
         }

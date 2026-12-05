@@ -55,6 +55,7 @@ def metrics(result: RunResult, seconds: float) -> dict[str, Any]:
         # H026: tokens y tiempo de carga de los modelos
         "tokens_prompt_max": max((e.get("tokens_prompt") or 0 for e in llm_events), default=0),
         "ventana_justa": sum(1 for e in llm_events if e.get("ventana_justa")),
+        "respuestas_cortadas": sum(1 for e in llm_events if e.get("respuesta_cortada")),
         "carga_modelos_s": round(sum(e.get("carga_s") or 0 for e in llm_events)),
         "implementadas": f.get("impl.hechas"),
         "tests": f"{f.get('pruebas.pasan', 0)}/{f.get('pruebas.total', 0)}",
@@ -90,6 +91,7 @@ LABELS = {
     "escenarios": "Escenarios del usuario cumplidos",
     "tokens_prompt_max": "Tokens del prompt más largo",
     "ventana_justa": "Llamadas que no caben en la ventana",
+    "respuestas_cortadas": "Respuestas cortadas por max_tokens",
     "carga_modelos_s": "Tiempo cargando modelos (s)",
     "implementadas": "Funciones implementadas",
     "tests": "Tests en verde",

@@ -181,7 +181,8 @@ def main() -> int:
             print(f"== [{nombre}] r{r}: {m['tests']} tests en verde, {m['tests_escritos'] or 0}/{m['funciones']} funciones con tests"
                   f"{' (sin tests: ' + ', '.join(m['sin_tests']) + ')' if m['sin_tests'] else ''}, escenarios {m['escenarios']}: éxito {fila['pct']} %, "
                   f"{fila['intentos_plan'] or '-'} intentos de plan, en {m['tiempo_s']} s (cargando modelos {m['carga_modelos_s']} s; "
-                  f"prompt más largo {m['tokens_prompt_max']} tokens{', ' + str(m['ventana_justa']) + ' llamadas que no caben en la ventana' if m['ventana_justa'] else ''})", flush=True)
+                  f"prompt más largo {m['tokens_prompt_max']} tokens{', ' + str(m['ventana_justa']) + ' llamadas que no caben en la ventana' if m['ventana_justa'] else ''}"
+                  f"{', ' + str(m['respuestas_cortadas']) + ' respuestas cortadas por max_tokens' if m['respuestas_cortadas'] else ''})", flush=True)
 
     resumenes = {e: resumen(fs) for e, fs in filas.items() if fs}
     md = tabla(plan, resumenes, filas)
