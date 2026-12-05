@@ -22,7 +22,7 @@ Con la red mejorada (ADR 0030–0041), medir hasta dónde llegan modelos más pe
 | C | `qwen3:1.7b` | `qwen2.5-coder:1.5b` | los dos más pequeños |
 | D | `qwen3:0.6b` | `qwen2.5-coder:0.5b` | el mínimo de cada familia |
 
-- **Orden:** primero la combinación D (decisión del usuario: «pirmero el D»), después A, B y C.
+- **Orden:** primero la combinación D y después la C (decisión del usuario: «pirmero el D», «Primer D y luego C»); A y B quedan para después.
 - **Peldaños:** 1 (una función), 4 (dos módulos), 6 (entrada y salida a ficheros) y 8 (CLI completa), uno por tipo de dificultad; 3 repeticiones cada uno.
 - **Se registra** el éxito, los escenarios, las funciones con tests, el tiempo, los tokens, las respuestas cortadas y los intentos de plan. Resultado en `docs/mediciones/`, también si fallan.
 
