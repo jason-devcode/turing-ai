@@ -1552,6 +1552,9 @@ def aplicar_correccion(
     vuelta y el test, para contar los intentos (ADR 0037)."""
     res = _aplicar_correccion(ctx, info, objetivo, codigo, imports, funciones, obligado, etiqueta)
     res.setdefault("test", info.get("test") if isinstance(info, dict) else None)
+    if not res.get("objetivo"):  # a qué iba dirigido el intento, también si se rechazó (para contar intentos)
+        dirigido = obligado if obligado in ("implementacion", "test") else normalize_ident(objetivo) if isinstance(objetivo, str) else None
+        res["objetivo"] = dirigido if dirigido in ("implementacion", "test") else "implementacion"
     res["vuelta"] = vuelta
     res["etiqueta"] = etiqueta or "correccion"
     return res

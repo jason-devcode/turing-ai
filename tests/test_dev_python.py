@@ -1730,3 +1730,20 @@ class ReimplementacionRechazadaTest(unittest.TestCase):
         self.assertEqual(len(nuevos), 1)
         impl = f"implementacion en main no arregló {t} (siguió fallando)"
         self.assertEqual(_dev_tools().objetivo_obligado(None, [impl, impl] + nuevos, t), "implementacion")  # ya no vuelve a pedir reimplementar
+
+
+class CorreccionRechazadaCuentaTest(unittest.TestCase):
+    def test_rejected_corrections_lead_to_reimplementation(self):
+        """Peldaño 8 (r2): 4 de 5 correcciones rechazadas y el ciclo nunca pasó a reimplementar."""
+        from braincontext.expr import evaluate
+
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=Path(tempfile.mkdtemp(prefix="bc_cr_")))
+        cell = domain.cells["corregir"] if isinstance(domain.cells, dict) else next(c for c in domain.cells if c.id == "corregir")
+        t = "tests.test_escenarios.TestEscenarios.test_escenario_1"
+        descartados = []
+        for _ in range(2):
+            cambio = {"ok": False, "test": t, "objetivo": "implementacion", "etiqueta": "correccion", "error": "el código está vacío"}
+            facts = {"correccion.descartados": descartados, "corregir.sin_efecto": False, "cambio": cambio,
+                     **{f"cambio.{k}": v for k, v in cambio.items()}}
+            descartados = evaluate(cell.writes["correccion.descartados"], facts)
+        self.assertEqual(_dev_tools().objetivo_obligado(None, descartados, t), "reimplementar")
