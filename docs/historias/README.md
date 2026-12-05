@@ -45,3 +45,4 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H023](H023-validadores-estandar.md) | Validar el código generado con herramientas estándar en lugar de parches | Hecha |
 | [H024](H024-modelos-de-4b.md) | Probar modelos de 4B | Hecha |
 | [H025](H025-peldanos-de-aplicacion.md) | Peldaños con forma de aplicación y lista de modelos para probarlos después | En curso |
+| [H026](H026-diagnostico-peldano-8.md) | Diagnóstico real de por qué falla el peldaño 8 | En curso |

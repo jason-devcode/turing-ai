@@ -1,0 +1,10 @@
+# Mediciones
+
+Mediciones del sistema guardadas con su fecha, su método y sus datos, para poder compararlas y repetirlas. Los logs completos de cada ejecución quedan en `workspace/` (no versionado); aquí va lo que se midió y lo que se concluyó.
+
+| Fecha | Medición | Conclusión |
+|---|---|---|
+| 2026-12-04 | [Ventana de contexto y memoria de la GPU por modelo](2026-12-04-ventanas-gpu.md) | `qwen3:4b` cabe entero en la GPU hasta 8192 tokens; `qwen2.5-coder:3b`, hasta 32 768. Los dos no caben a la vez. |
+| 2026-12-04 | [Experimento E0–E3: implementar `main` del peldaño 8](2026-12-04-experimento-main.md) | Con la sección del contexto del usuario (E1), 7/7 en las 3 ejecuciones; sin ella, 5–6/7. |
+
+Los resultados de la escalera de peldaños están en [H021](../historias/H021-empezar-por-una-funcion.md), [H024](../historias/H024-modelos-de-4b.md) y [H025](../historias/H025-peldanos-de-aplicacion.md).
