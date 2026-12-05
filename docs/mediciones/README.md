@@ -9,3 +9,4 @@ Mediciones del sistema guardadas con su fecha, su método y sus datos, para pode
 | 2026-12-04 | [Peldaño 8 con los ADR 0035–0040](2026-12-04-peldano-8.md) | 100 %, 83,3 % y 76,9 %; el escenario se cumple en 2 de 3 (antes, en 0 de 3). |
 
 Los resultados de la escalera de peldaños están en [H021](../historias/H021-empezar-por-una-funcion.md), [H024](../historias/H024-modelos-de-4b.md) y [H025](../historias/H025-peldanos-de-aplicacion.md).
+| 2026-12-04 | [Peldaño 8 con órdenes decididas por el motor y ADR 0041](2026-12-04-peldano-8-arquitectura.md) | 100 %, 93,8 % y 100 %; escenario cumplido en 2 de 3; 2 repeticiones sin necesitar corrección. |
