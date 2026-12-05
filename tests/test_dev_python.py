@@ -3,6 +3,7 @@
 import json
 import re
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -1614,3 +1615,34 @@ class TamanoFuncionTest(unittest.TestCase):
         corta = "def f(x):\n    \"\"\"Doc.\"\"\"\n    return x\n"
         self.assertIsNone(tools._check_function(corta, "f", ["x"])[0])
 
+
+
+class ExtraerFuncionTest(unittest.TestCase):
+    """ADR 0041: del módulo que devuelve el modelo se queda la función pedida (casos reales de las trazas)."""
+
+    PLAN = {"cargar": {"nombre": "cargar", "modulo": "almacen", "archivo": "tienda/almacen.py"},
+            "total": {"nombre": "total", "modulo": "inventario", "archivo": "tienda/inventario.py"}}
+
+    def test_tests_main_guard_and_plan_copies_are_discarded(self):
+        tools = _dev_tools()
+        modulo = ("import json\nimport unittest\n\ndef total(inv):\n    \"\"\"Doc.\"\"\"\n    return sum(p['precio'] for p in inv)\n\n"
+                  "def cargar(ruta):\n    return []\n\nclass TestTotal(unittest.TestCase):\n    def test_t(self):\n        self.assertEqual(total([]), 0)\n\n"
+                  "if __name__ == '__main__':\n    unittest.main()\n")
+        notas = []
+        err, source, _ = tools._check_function(modulo, "total", ["inv"], self.PLAN, "tienda/inventario.py", notas)
+        self.assertIsNone(err)
+        self.assertNotIn("class TestTotal", source)
+        self.assertEqual(len(notas), 3)  # clase de test, main y copia de cargar
+
+    def test_new_helpers_are_nested_inside_the_function(self):
+        tools = _dev_tools()
+        codigo = "def _fmt(x):\n    return f'{x:.2f}'\n\ndef total(inv):\n    \"\"\"Doc.\"\"\"\n    return _fmt(sum(inv))\n"
+        notas = []
+        err, source, _ = tools._check_function(codigo, "total", ["inv"], self.PLAN, "tienda/inventario.py", notas)
+        self.assertIsNone(err)
+        self.assertTrue(source.startswith("def total(inv):"))
+        self.assertIn("    def _fmt(x):", source)
+        ns = {}
+        exec(textwrap.dedent(source), ns)
+        self.assertEqual(ns["total"]([1, 2]), "3.00")
+        self.assertIn("función auxiliar _fmt definida dentro de total", notas)

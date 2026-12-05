@@ -1023,9 +1023,54 @@ def _sin_imports_del_plan(text: str, tree: ast.Module, nombres_plan: set[str]) -
         return text, tree
 
 
+def _es_clase_de_test(nodo: ast.stmt) -> bool:
+    return isinstance(nodo, ast.ClassDef) and (nodo.name.startswith("Test") or any("TestCase" in ast.unparse(b) for b in nodo.bases))
+
+
+def _extraer_funcion(text: str, tree: ast.Module, nombre: str, plan: dict[str, dict[str, Any]], notas: list[str]) -> tuple[str, ast.Module]:
+    """ADR 0041: del módulo que devuelve el modelo se queda la función pedida. Se descartan sus tests (clases de test y
+    `if __name__ == "__main__"`) y las copias de funciones del plan; las funciones auxiliares nuevas pasan a estar
+    definidas dentro de la función. Cada descarte queda en las notas."""
+    cuerpo: list[ast.stmt] = []
+    for n in tree.body:
+        if _es_clase_de_test(n):
+            notas.append(f"clase de test {n.name} descartada (los tests ya están en su fichero)")
+        elif _es_main(n):
+            notas.append("bloque if __name__ == '__main__' descartado")
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name != nombre and n.name in plan:
+            notas.append(f"copia de {n.name} descartada (está en {_modulo(plan[n.name])}; el import se añade solo)")
+        else:
+            cuerpo.append(n)
+    objetivo = next((n for n in cuerpo if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == nombre), None)
+    auxiliares = [n for n in cuerpo if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n is not objetivo]
+    if objetivo is None or (len(cuerpo) == len(tree.body) and not auxiliares):
+        return text, tree
+    lineas = text.splitlines(keepends=True)
+    propia = lineas[_start(objetivo) - 1 : objetivo.end_lineno]
+    if auxiliares:  # dentro de la función, tras el docstring: no tocan el resto del módulo
+        sentencias = objetivo.body[1:] if (objetivo.body and isinstance(objetivo.body[0], ast.Expr)
+                                           and isinstance(getattr(objetivo.body[0], "value", None), ast.Constant)) else objetivo.body
+        ancla = sentencias[0] if sentencias else objetivo.body[-1]
+        posicion = (ancla.lineno - _start(objetivo)) if sentencias else len(propia)
+        sangria = " " * (ancla.col_offset if sentencias else objetivo.col_offset + 4)
+        insertadas: list[str] = []
+        for aux in auxiliares:
+            fuente = textwrap.dedent("".join(lineas[_start(aux) - 1 : aux.end_lineno]))
+            insertadas += [(sangria + l) if l.strip() else "\n" for l in fuente.splitlines(keepends=True)]
+            notas.append(f"función auxiliar {aux.name} definida dentro de {nombre}")
+        propia = propia[:posicion] + insertadas + propia[posicion:]
+    resto = [n for n in cuerpo if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    cabecera = "".join("".join(lineas[_start(n) - 1 : n.end_lineno]) for n in resto)
+    nuevo = cabecera + "".join(propia)
+    try:
+        return nuevo, ast.parse(textwrap.dedent(nuevo))
+    except SyntaxError:
+        return text, tree
+
+
 def _check_function(
     codigo: Any, nombre: str, arg_names: list[str] | None,
-    plan: dict[str, dict[str, Any]] | None = None, archivo: str | None = None,
+    plan: dict[str, dict[str, Any]] | None = None, archivo: str | None = None, notas: list[str] | None = None,
 ) -> tuple[str | None, str, list[str]]:
     """Valida que el código define la función 'nombre'. Devuelve (error, código_función, imports).
 
@@ -1037,6 +1082,7 @@ def _check_function(
         return err, "", []
     if plan:  # ADR 0034: los imports de funciones del plan los decide el motor (sabe dónde está cada una)
         text, tree = _sin_imports_del_plan(text, tree, set(plan))
+    text, tree = _extraer_funcion(text, tree, nombre, plan or {}, notas if notas is not None else [])
     lines = text.splitlines(keepends=True)
     imports = [ast.unparse(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
     defs = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -1148,7 +1194,7 @@ def implementar_funcion(
         return {"ok": False, "error": stub.get("error")}
     stub_node = ast.parse(textwrap.dedent(stub["content"])).body[0]
     normalizaciones: list[str] = []
-    err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo)  # type: ignore[arg-type]
+    err, source, extra_imports = _check_function(codigo, funcion, _arg_names(stub_node), _plan_por_nombre(funciones), archivo, normalizaciones)  # type: ignore[arg-type]
     if err:
         return {"ok": False, "error": err}
     source, lines, _ = _preparar_imports(ctx, archivo, source, (list(imports) if isinstance(imports, list) else []) + extra_imports, _plan_por_nombre(funciones))
@@ -1479,7 +1525,7 @@ def _aplicar_correccion(
         current = ast.parse(textwrap.dedent(info["impl_codigo"])).body[0]
         if not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return {"ok": False, "error": f"el fallo apunta a '{info['impl_bloque']}', que no es una función; corrige el test o la función que llama"}
-        err, source, extra = _check_function(codigo, nombre, _arg_names(current), _plan_por_nombre(funciones), info["impl_archivo"])  # type: ignore[arg-type]
+        err, source, extra = _check_function(codigo, nombre, _arg_names(current), _plan_por_nombre(funciones), info["impl_archivo"], normalizaciones)  # type: ignore[arg-type]
         if err:
             return {"ok": False, "error": err}
         source, lines, _ = _preparar_imports(ctx, info["impl_archivo"], source, (list(imports) if isinstance(imports, list) else []) + extra, _plan_por_nombre(funciones))
