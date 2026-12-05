@@ -1768,3 +1768,22 @@ class BordeDuplicadoTest(unittest.TestCase):
         self.assertIsNone(tools._check_function(propia, "cargar_inventario", ["ruta"], self.PLAN, "tienda/almacen.py")[0])
         llama = "def orden_valor(args):\n    inventario = cargar_inventario('tienda.json')\n    print(len(inventario))\n    return 0\n"
         self.assertIsNone(tools._check_function(llama, "orden_valor", ["args"], self.PLAN, "tienda/cli.py")[0])
+
+
+class DiferenciaSoloSiSeParecenTest(unittest.TestCase):
+    def test_detail_only_when_texts_are_similar(self):
+        from braincontext.codetools import run_tests, write_file
+        from braincontext.tools import ToolContext
+
+        tools = _dev_tools()
+        funciones = [{"nombre": "main", "modulo": "cli", "firma": "main(argv: list[str]) -> int", "archivo": "pkg/cli.py"}]
+        contexto = "`valor` escribe `Valor del almacén: 0.00 €`."
+        validado = tools.validar_escenarios(None, [{"nombre": "e", "pasos": [{"orden": "valor", "salida": "Valor del almacén: 0.00 €"}]}], funciones, contexto)
+        for escrito, con_detalle in (("Valor del almacén: 0.0 €", True), ("Error: [Errno 2] No such file or directory", False)):
+            ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_dif_")))
+            write_file(ctx, "pkg/__init__.py", "")
+            write_file(ctx, "pkg/cli.py", f"def main(argv):\n    print({escrito!r})\n    return 0\n")
+            write_file(ctx, "tests/__init__.py", "")
+            tools.generar_tests_escenarios(ctx, validado["escenarios"], funciones)
+            mensaje = run_tests(ctx)["fallos"][0]["mensaje"]
+            self.assertEqual("difieren en" in mensaje, con_detalle, mensaje)
