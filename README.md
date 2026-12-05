@@ -142,14 +142,15 @@ Escribir ficheros y ejecutar tests son acciones (`act`) que el dominio debe perm
 Cada tarea la hace el modelo más adecuado. Un dominio declara roles de modelo y cada célula `llm` indica el suyo con `"role"` ([ADR 0013](docs/adr/0013-modelos-por-rol.md)):
 
 ```json
-"model": "qwen2.5-coder:3b",
-"models": { "lenguaje": "qwen3:4b", "codigo": "qwen2.5-coder:3b" },
-"max_tokens": { "codigo": 1024 }
+"model": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS",
+"models": { "lenguaje": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS", "codigo": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS" },
+"max_tokens": { "lenguaje": 4096, "codigo": 4096 },
+"contexto": { "lenguaje": 8192, "codigo": 8192 }
 ```
 
-`max_tokens` limita la longitud de respuesta de cada rol, para cortar antes las generaciones desbocadas. El cliente de Ollama desactiva el razonamiento previo («thinking») de modelos como `qwen3`, que con salida JSON agota los tokens pensando y devuelve el contenido vacío. El razonamiento por pasos ya lo da la red de células.
+`max_tokens` limita la longitud de respuesta de cada rol y `contexto`, su ventana (`num_ctx` de Ollama). `max_tokens` sirve para cortar antes las generaciones desbocadas. El cliente de Ollama desactiva el razonamiento previo («thinking») de modelos como `qwen3`, que con salida JSON agota los tokens pensando y devuelve el contenido vacío. El razonamiento por pasos ya lo da la red de células.
 
-Los modelos actuales salen de mediciones ([H024](docs/historias/H024-modelos-de-4b.md)); la lista de candidatos por probar está en [docs/modelos-candidatos.md](docs/modelos-candidatos.md).
+Hoy los dos roles usan el mismo modelo, **Qwen3 8B en IQ4_XS**, para no cambiar de modelo en la GPU entre roles ([ADR 0043](docs/adr/0043-qwen3-8b-modelo-unico.md)). Para que sea rápido en una GPU de 6 GB hace falta configurar Ollama con la caché de la ventana en 8 bits: los pasos están en la [guía del modelo local](docs/modelo-local.md). Los modelos salen de mediciones ([H024](docs/historias/H024-modelos-de-4b.md), [H027](docs/historias/H027-modelos-mas-pequenos.md)); la lista de candidatos por probar está en [docs/modelos-candidatos.md](docs/modelos-candidatos.md).
 
 En `dev_python`, el modelo general (`lenguaje`) entiende el contexto, hace el plan y redacta las reglas de negocio, y el modelo de código (`codigo`) escribe los tests, implementa y corrige. Cualquier rol se puede cambiar desde la CLI con `--role-model rol=modelo`.
 
@@ -163,7 +164,7 @@ Al cargar un dominio se comprueba todo: claves desconocidas, ids duplicados, ari
 
 ## Construir sistemas: dominio `dev_python`
 
-Red que guía a dos modelos pequeños, `qwen3:4b` para el lenguaje y `qwen2.5-coder:3b` para el código, para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
+Red que guía a un modelo local pequeño (Qwen3 8B, en los roles de lenguaje y de código; antes `qwen3:4b` y `qwen2.5-coder:3b`) para construir un proyecto Python a partir de un contexto (requisitos en Markdown). → [ADR 0010](docs/adr/0010-construccion-guiada-por-tests.md), [ADR 0011](docs/adr/0011-generacion-de-redes-de-celulas.md)
 
 ```text
 contexto ─► plan (loop hasta válido; revisión opcional) ─► estructura con stubs ─► tests primero (foreach función)
@@ -205,7 +206,7 @@ python scripts/comparar_modelos.py --context domains/dev_python/ejemplos/descuen
 
 ## Uso
 
-Requisitos: Python 3.12+ y un entorno virtual creado con **virtualenv** con las dependencias de `requirements.txt`. El motor (`braincontext`) no tiene dependencias propias; las herramientas de edición de código (dominio `dev_python`) exigen **ruff**, que valida el código generado ([ADR 0029](docs/adr/0029-validacion-con-herramientas-estandar.md)). Ollama solo es necesario para dominios con células `llm`.
+Requisitos: Python 3.12+ y un entorno virtual creado con **virtualenv** con las dependencias de `requirements.txt`. El motor (`braincontext`) no tiene dependencias propias; las herramientas de edición de código (dominio `dev_python`) exigen **ruff**, que valida el código generado ([ADR 0029](docs/adr/0029-validacion-con-herramientas-estandar.md)). Ollama solo es necesario para dominios con células `llm`; para el modelo que usa `dev_python` y su configuración, ver la [guía del modelo local](docs/modelo-local.md).
 
 ```bash
 python -m virtualenv env
