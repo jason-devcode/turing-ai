@@ -36,11 +36,13 @@ DOMINIO = REPO / "domains" / "dev_python"
 TIPOS_CONSOLA = frozenset({"conclusion", "summary", "stuck", "error"})
 
 
-def clientes(domain: Any, model: str, roles: dict[str, str], seed: int) -> tuple[OllamaClient, dict[str, OllamaClient]]:
+def clientes(domain: Any, model: str, roles: dict[str, str], seed: int,
+             ventanas: dict[str, int] | None = None) -> tuple[OllamaClient, dict[str, OllamaClient]]:
     default = OllamaClient(model=model, seed=seed)
+    contexto = {**domain.contexto, **(ventanas or {})}  # --role-contexto manda sobre domain.json
     por_rol = {
         rol: OllamaClient(model=m, seed=seed, **({"max_tokens": domain.max_tokens[rol]} if rol in domain.max_tokens else {}),
-                          **({"num_ctx": domain.contexto[rol]} if rol in domain.contexto else {}))
+                          **({"num_ctx": contexto[rol]} if rol in contexto else {}))
         for rol, m in roles.items()
     }
     return default, por_rol
@@ -50,9 +52,10 @@ def config(trace: bool) -> EngineConfig:
     return EngineConfig(live_trace=True, trace_kinds=None if trace else TIPOS_CONSOLA)
 
 
-def generar_plan(contexto: str, model: str, roles: dict[str, str], seed: int, trace: bool, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+def generar_plan(contexto: str, model: str, roles: dict[str, str], seed: int, trace: bool, extra: dict[str, Any] | None = None,
+                 ventanas: dict[str, int] | None = None) -> dict[str, Any]:
     domain = load_domain(DOMINIO, project_root=REPO / "workspace" / ".plan-tmp")
-    default, por_rol = clientes(domain, model, roles, seed)
+    default, por_rol = clientes(domain, model, roles, seed, ventanas)
     result = Engine(domain, llm=default, llms=por_rol, config=config(trace)).run({"contexto.texto": contexto, **(extra or {})}, entry="fase_plan")
     plan = result.facts.get("plan")
     if not isinstance(plan, dict) or not plan.get("ok"):
@@ -112,6 +115,8 @@ def main() -> int:
     parser.add_argument("--out", default="workspace/medicion")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="modelo por defecto")
     parser.add_argument("--role-model", action="append", default=[], metavar="ROL=MODELO")
+    parser.add_argument("--role-contexto", action="append", default=[], metavar="ROL=TOKENS",
+                        help="ventana de contexto (num_ctx) de un rol, en lugar de la de domain.json; p. ej. codigo=8192 para que un modelo grande quepa en la GPU")
     parser.add_argument("--semilla", type=int, default=42)
     parser.add_argument("--set", dest="facts", action="append", default=[], metavar="CLAVE=VALOR",
                         help="fact adicional para todas las ejecuciones (valor JSON si es posible), p. ej. limites.funciones=1")
@@ -136,6 +141,7 @@ def main() -> int:
         except json.JSONDecodeError:
             extra[clave] = valor
     roles = {**load_domain(DOMINIO).models, **dict(r.split("=", 1) for r in args.role_model)}
+    ventanas = {rol: int(n) for rol, n in (r.split("=", 1) for r in args.role_contexto)}
 
     plan: dict[str, Any] | None = None
     if args.comparar_revision:
@@ -147,7 +153,7 @@ def main() -> int:
             print(f"== Plan cargado de {args.plan}", flush=True)
         else:
             print(f"== Generando el plan (semilla {args.semilla}) …", flush=True)
-            plan = generar_plan(contexto, args.model, roles, args.semilla, args.trace, extra)
+            plan = generar_plan(contexto, args.model, roles, args.semilla, args.trace, extra, ventanas)
         (out / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"== Plan fijo: {plan['paquete']}, {len(plan['funciones'])} funciones: {[f['nombre'] for f in plan['funciones']]}", flush=True)
         variantes = [(e, {"plan": plan, "estrategia.tests": e}, "desde_plan") for e in args.estrategias]
@@ -159,7 +165,7 @@ def main() -> int:
             project = out / nombre / f"r{r}"
             domain = load_domain(DOMINIO, project_root=project)
             project.mkdir(parents=True, exist_ok=True)
-            default, por_rol = clientes(domain, args.model, roles, seed)
+            default, por_rol = clientes(domain, args.model, roles, seed, ventanas)
             print(f"\n== [{nombre}] repetición {r}/{args.repeticiones} (semilla {seed}) en {project}", flush=True)
             inicio = time.monotonic()
             result = Engine(domain, llm=default, llms=por_rol, config=config(args.trace)).run(
