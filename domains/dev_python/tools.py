@@ -1451,6 +1451,28 @@ def _ambiguo(texto: str, buscar: str) -> str:
             f"añade a BUSCAR la línea anterior para indicar cuál cambias")
 
 
+def _objetivo_por_contenido(info: dict[str, Any], codigo: Any) -> str | None:
+    """ADR 0041: 'implementacion' o 'test' según lo que contiene el código, o None si no se puede saber."""
+    if not isinstance(codigo, str) or not codigo.strip():
+        return None
+    texto = strip_code_fences(codigo)
+    bloques = {"implementacion": info.get("impl_codigo") or "", "test": info.get("test_codigo") or ""}
+    if _MARCA_BUSCAR in texto:  # las ediciones van al bloque donde está su texto BUSCAR
+        ediciones = _EDICION.findall(texto)
+        donde = [b for b, base in bloques.items() if base and ediciones and all(aplicar_ediciones(base, f"<<<<<<< BUSCAR\n{x}\n=======\n{y}\n>>>>>>> REEMPLAZAR")[1] is None
+                                                                               for x, y in ediciones)]
+        return donde[0] if len(donde) == 1 else None
+    try:
+        tree = ast.parse(textwrap.dedent(texto))
+    except SyntaxError:
+        return None
+    definidos = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    impl = str(info.get("impl_bloque") or "").split(".")[-1]
+    test = str(info.get("test_bloque") or "").split(".")[-1]
+    es_impl, es_test = bool(impl) and impl in definidos, bool(test) and test in definidos
+    return "implementacion" if es_impl and not es_test else "test" if es_test and not es_impl else None
+
+
 def aplicar_ediciones(original: str, ediciones: str) -> tuple[str, str | None]:
     """ADR 0035: aplica ediciones BUSCAR/REEMPLAZAR sobre un bloque. El texto buscado debe aparecer una sola vez, exacto
     o con otra sangría (en ese caso el reemplazo se re-sangra igual). Devuelve (texto nuevo, error)."""
@@ -1501,13 +1523,24 @@ def _aplicar_correccion(
     if not isinstance(info, dict) or not info.get("ok"):
         return {"ok": False, "error": "no hay contexto del fallo"}
     normalizaciones: list[str] = []
-    if obligado in ("implementacion", "test") and objetivo != obligado:
-        if not (isinstance(codigo, str) and _MARCA_BUSCAR in codigo):  # un bloque completo escrito para el otro objetivo
-            otro = "la implementación" if obligado == "test" else "el test"
-            return {"ok": False, "error": f"el objetivo lo fija el motor: ahora debe ser '{obligado}' (no {otro}); devuelve una edición BUSCAR/REEMPLAZAR de ese bloque",
-                    "objetivo": objetivo, "test": info.get("test")}
-        normalizaciones.append(f"objetivo '{objetivo}' → '{obligado}' (fijado por el motor)")  # ADR 0035: las ediciones van al objetivo fijado
-        objetivo = obligado
+    # ADR 0041: el objetivo se decide por el contenido; la etiqueta del modelo solo desempata.
+    contenido = _objetivo_por_contenido(info, codigo)
+    etiqueta_modelo = normalize_ident(objetivo) if isinstance(objetivo, str) else None
+    if obligado in ("implementacion", "test"):
+        if contenido and contenido != obligado:
+            nombre_bloque = "la implementación" if obligado == "implementacion" else "el test"
+            return {"ok": False, "error": (f"el código que has devuelto es {'del test' if contenido == 'test' else 'de la implementación'}, "
+                                           f"pero hay que corregir {nombre_bloque}: devuelve una edición BUSCAR/REEMPLAZAR de {nombre_bloque}"),
+                    "objetivo": contenido, "test": info.get("test")}
+        nuevo = obligado
+    else:
+        nuevo = contenido or (etiqueta_modelo if etiqueta_modelo in ("implementacion", "test") else None)
+    if nuevo is None:
+        return {"ok": False, "error": "no se sabe qué bloque corregir: devuelve la función corregida o una edición BUSCAR/REEMPLAZAR con líneas del código actual",
+                "test": info.get("test")}
+    if nuevo != etiqueta_modelo:
+        normalizaciones.append(f"objetivo '{objetivo}' → '{nuevo}' ({'fijado por el motor' if obligado in ('implementacion', 'test') else 'por el contenido'})")
+    objetivo = nuevo
     if isinstance(codigo, str) and _MARCA_BUSCAR in codigo:  # ADR 0035: la corrección es una edición del bloque actual
         base = info.get("impl_codigo") if objetivo == "implementacion" else info.get("test_codigo")
         if not base:

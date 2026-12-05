@@ -906,9 +906,10 @@ class H021Level3Test(unittest.TestCase):
         self.assertEqual(self.tools.objetivo_obligado(None, [test, test], t), "implementacion")
         self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl, reimpl, test, test], t), "cualquiera")
         self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl], "otro.test"), "cualquiera")
-        res = self.tools.aplicar_correccion(self.ctx, {"ok": True, "test": t}, "implementacion", "def total(p, n):\n    return 0\n", obligado="test")
+        info = {"ok": True, "test": t, "impl_bloque": "total", "impl_codigo": "def total(p, n):\n    return 1\n"}
+        res = self.tools.aplicar_correccion(self.ctx, info, "implementacion", "def total(p, n):\n    return 0\n", obligado="test")
         self.assertFalse(res["ok"])
-        self.assertIn("ahora debe ser 'test'", res["error"])
+        self.assertIn("es de la implementación, pero hay que corregir el test", res["error"])  # ADR 0041: por el contenido
 
 
 class NormalizarNombresAsciiTest(unittest.TestCase):
@@ -1646,3 +1647,28 @@ class ExtraerFuncionTest(unittest.TestCase):
         exec(textwrap.dedent(source), ns)
         self.assertEqual(ns["total"]([1, 2]), "3.00")
         self.assertIn("función auxiliar _fmt definida dentro de total", notas)
+
+
+class ObjetivoPorContenidoTest(unittest.TestCase):
+    """ADR 0041: el objetivo de una corrección se decide por el contenido (caso real del peldaño 8, r3)."""
+
+    def test_full_function_without_label_goes_to_the_implementation(self):
+        from braincontext.codetools import read_block, write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_obj_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/cli.py", "def main(argv):\n    print('0.0')\n    return 0\n")
+        b = read_block(ctx, "pkg/cli.py", "main")
+        info = {"ok": True, "test": "tests.test_escenarios.TestEscenarios.test_escenario_1", "impl_archivo": "pkg/cli.py", "impl_bloque": "main",
+                "impl_codigo": b["content"], "impl_hash": b["hash"], "test_bloque": "TestEscenarios.test_escenario_1"}
+        res = _dev_tools().aplicar_correccion(ctx, info, None, "def main(argv):\n    print('0.00')\n    return 0\n", funciones=[], obligado="implementacion")
+        self.assertTrue(res["ok"], res)  # sin línea 'objetivo:', pero el bloque define main: es la implementación
+        self.assertIn("0.00", ctx.read_text("pkg/cli.py"))
+
+    def test_edits_go_where_their_search_text_is(self):
+        tools = _dev_tools()
+        info = {"impl_codigo": "def f():\n    return 1\n", "test_codigo": "def test_f(self):\n    self.assertEqual(f(), 2)\n"}
+        edicion = "<<<<<<< BUSCAR\n    self.assertEqual(f(), 2)\n=======\n    self.assertEqual(f(), 1)\n>>>>>>> REEMPLAZAR\n"
+        self.assertEqual(tools._objetivo_por_contenido(info, edicion), "test")
+
