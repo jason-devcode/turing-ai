@@ -7,12 +7,13 @@ Las decisiones (checks, condiciones, iteración, terminación) las toma siempre 
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any
 
 from .expr import ExprError, MissingFact, evaluate, format_value, render_template, render_value
-from .llm import LlmCache, LLMClient, interpret
+from .llm import LlmCache, LLMClient, collect_inputs, interpret
 from .spec import CellSpec, Domain, SenseSpec
 from .tools import ToolContext, ToolError
 
@@ -78,6 +79,7 @@ class Engine:
         self._facts: dict[str, Any] = {}
         self._conclusions: list[Conclusion] = []
         self._fired: list[str] = []
+        self._disparos_llm: dict[str, int] = {}  # ADR 0038: disparos con LLM por célula (variante de cada reintento)
         self._trace: list[dict[str, Any]] = []
         self._errors: list[str] = []
         self._scopes: list[set[str]] = [set()]  # ADR 0006: una célula se dispara una vez por ámbito
@@ -189,8 +191,26 @@ class Engine:
             for key in keys:
                 self._set(cell.id, depth, key, None, "llm:sin_cliente")
             return
-        result = interpret(cell.id, cell.llm, self._facts, client, self.cache)
-        self._event(cell.id, "llm", depth, source=result.source, attempts=result.attempts, model=client.model, role=cell.llm.role)
+        # ADR 0038: volver a disparar la célula ante la misma situación (las mismas entradas, salvo la realimentación:
+        # el error anterior y lo descartado) es un reintento: variante > 0, explora.
+        situacion = json.dumps({k: v for k, v in collect_inputs(cell.llm.inputs, self._facts).items()
+                                if "error" not in k and "descartados" not in k}, sort_keys=True, default=str)
+        clave = f"{cell.id}:{hashlib.sha256(situacion.encode('utf-8')).hexdigest()}"
+        disparo = self._disparos_llm.get(clave, 0)
+        self._disparos_llm[clave] = disparo + cell.llm.candidatos
+        result = interpret(cell.id, cell.llm, self._facts, client, self.cache, variante=disparo)
+        candidatos = [result.output] if result.output is not None else []
+        for extra in range(1, cell.llm.candidatos):
+            otro = interpret(cell.id, cell.llm, self._facts, client, self.cache, variante=disparo + extra)
+            if otro.output is not None:
+                candidatos.append(otro.output)
+            if result.output is None and otro.output is not None:
+                result = otro
+        if cell.llm.candidatos > 1:
+            self._set(cell.id, depth, f"{cell.id}.candidatos", candidatos, "llm:candidatos")
+        uso = result.uso if result.source in ("llm", "error") else {}
+        self._event(cell.id, "llm", depth, source=result.source, attempts=result.attempts, model=client.model, role=cell.llm.role,
+                    variante=disparo, candidatos=len(candidatos), **uso)
         if result.output is None:
             self._error(cell.id, depth, f"respuesta LLM inválida tras {result.attempts} intentos: {result.errors}")
             self._set(cell.id, depth, f"{cell.id}.llm_error", result.errors, "llm")

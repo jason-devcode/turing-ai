@@ -78,14 +78,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     clients: dict[tuple[str, int | None], OllamaClient] = {}
 
-    def client_for(name: str, max_tokens: int | None = None) -> OllamaClient:
-        key = (name, max_tokens)
+    def client_for(name: str, max_tokens: int | None = None, num_ctx: int | None = None) -> OllamaClient:
+        key = (name, max_tokens, num_ctx)
         if key not in clients:
-            clients[key] = OllamaClient(model=name, url=args.ollama_url, **({"max_tokens": max_tokens} if max_tokens else {}))
+            clients[key] = OllamaClient(model=name, url=args.ollama_url, num_ctx=num_ctx, **({"max_tokens": max_tokens} if max_tokens else {}))
         return clients[key]
 
     llm = client_for(model) if domain.uses_llm else None
-    llms = {role: client_for(m, domain.max_tokens.get(role)) for role, m in role_models.items()} if domain.uses_llm else {}
+    llms = {role: client_for(m, domain.max_tokens.get(role), domain.contexto.get(role)) for role, m in role_models.items()} if domain.uses_llm else {}
     cache = LlmCache(None if args.no_cache else domain.root / ".brain_cache" / "llm.json")
     engine = Engine(domain, llm=llm, cache=cache, config=EngineConfig(live_trace=args.trace), llms=llms)
     result = engine.run(dict(args.facts), entry=args.entry)

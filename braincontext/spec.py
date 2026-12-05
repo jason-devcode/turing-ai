@@ -38,6 +38,8 @@ class LlmSpec:
     max_retries: int = 2
     rules: list[str] = field(default_factory=list)
     role: str | None = None  # rol de modelo (ADR 0013)
+    explorar: float | None = None  # ADR 0038: temperatura de los reintentos y de los candidatos extra
+    candidatos: int = 1  # ADR 0038: respuestas que se piden (la primera a temperatura 0)
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ class Domain:
     model: str | None = None
     models: dict[str, str] = field(default_factory=dict)  # rol -> modelo (ADR 0013)
     max_tokens: dict[str, int] = field(default_factory=dict)  # rol -> longitud máxima de respuesta (ADR 0015)
+    contexto: dict[str, int] = field(default_factory=dict)  # rol -> ventana de contexto en tokens (H026)
 
     @property
     def uses_llm(self) -> bool:
@@ -119,7 +122,7 @@ class Domain:
 _CELL_KEYS = {
     "id", "description", "sense", "llm", "checks", "writes", "act", "foreach", "loop", "conclusion", "edges", "summary",
 }
-_DOMAIN_KEYS = {"name", "description", "entry", "facts", "project_root", "permissions", "model", "models", "max_tokens"}
+_DOMAIN_KEYS = {"name", "description", "entry", "facts", "project_root", "permissions", "model", "models", "max_tokens", "contexto"}
 _PERMISSIONS = {"write", "exec"}
 _JSON_TYPES = {"string", "number", "integer", "boolean", "array", "object", "null"}
 _SCHEMA_KEYS = {"type", "enum", "enum_from", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
@@ -245,7 +248,15 @@ def _parse_cell(data: Any, source: Path, c: _Collector) -> CellSpec | None:
             rules = raw.get("rules", [])
             if not isinstance(rules, list) or not all(isinstance(r, str) for r in rules):
                 c.add(w, "'rules' debe ser una lista de textos")
-            unknown_llm = set(raw) - {"instructions", "inputs", "output", "max_retries", "rules", "role"}
+            explorar = raw.get("explorar")
+            if explorar is not None and not (isinstance(explorar, (int, float)) and not isinstance(explorar, bool) and 0 < explorar <= 2):
+                c.add(w, "'explorar' debe ser una temperatura entre 0 y 2")
+            candidatos = raw.get("candidatos", 1)
+            if not (isinstance(candidatos, int) and not isinstance(candidatos, bool) and 1 <= candidatos <= 5):
+                c.add(w, "'candidatos' debe ser un entero entre 1 y 5")
+            if isinstance(candidatos, int) and candidatos > 1 and explorar is None:
+                c.add(w, "'candidatos' > 1 necesita 'explorar' (la temperatura de los candidatos extra)")
+            unknown_llm = set(raw) - {"instructions", "inputs", "output", "max_retries", "rules", "role", "explorar", "candidatos"}
             if unknown_llm:
                 c.add(w, f"claves desconocidas {sorted(unknown_llm)}")
             if len(c.errors) == errors_before:
@@ -253,7 +264,9 @@ def _parse_cell(data: Any, source: Path, c: _Collector) -> CellSpec | None:
                 if role is not None and not isinstance(role, str):
                     c.add(w, "'role' debe ser el nombre de un rol de modelo")
                     role = None
-                llm = LlmSpec(instructions, inputs, output, int(raw.get("max_retries", 2)), list(rules), role)  # type: ignore[arg-type]
+                llm = LlmSpec(instructions, inputs, output, int(raw.get("max_retries", 2)), list(rules), role,  # type: ignore[arg-type]
+                              float(explorar) if isinstance(explorar, (int, float)) else None,
+                              candidatos if isinstance(candidatos, int) and not isinstance(candidatos, bool) else 1)
 
     checks: list[CheckSpec] = []
     seen_checks: set[str] = set()
@@ -412,6 +425,13 @@ def load_domain(domain_dir: str | Path, project_root: str | Path | None = None) 
     for role in max_tokens:
         if role not in models:
             c.add("domain.json", f"max_tokens: el rol '{role}' no está en 'models'")
+    contexto = meta.get("contexto", {})  # H026: ventana de contexto por rol (num_ctx de Ollama)
+    if not isinstance(contexto, dict) or not all(isinstance(v, int) and v >= 2048 for v in contexto.values()):
+        c.add("domain.json", "'contexto' debe ser un objeto {rol: entero >= 2048} (tokens de la ventana)")
+        contexto = {}
+    for role in contexto:
+        if role not in models:
+            c.add("domain.json", f"contexto: el rol '{role}' no está en 'models'")
     permissions = meta.get("permissions", {})
     if not isinstance(permissions, dict) or set(permissions) - _PERMISSIONS or not all(isinstance(v, bool) for v in permissions.values()):
         c.add("domain.json", f"'permissions' debe ser un objeto con claves {sorted(_PERMISSIONS)} y valores true/false")
@@ -480,4 +500,5 @@ def load_domain(domain_dir: str | Path, project_root: str | Path | None = None) 
         model=meta.get("model"),
         models=dict(models),
         max_tokens=dict(max_tokens),
+        contexto=dict(contexto),
     )

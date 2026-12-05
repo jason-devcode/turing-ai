@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import re
 import tempfile
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
@@ -37,6 +38,12 @@ class OllamaClient:
     # Modo de razonamiento previo de modelos como qwen3: con salida JSON y num_predict limitado
     # agota los tokens pensando y devuelve el contenido vacío. La red ya da el razonamiento por pasos.
     think: bool = False
+    num_ctx: int | None = None  # H026: ventana de contexto (por defecto, la de Ollama: 4096)
+    keep_alive: str = "30m"  # ADR 0039: mantener el modelo cargado entre llamadas
+    ultimo_uso: dict[str, Any] = field(default_factory=dict, compare=False)  # tokens y tiempos de la última llamada
+
+    def cliente_para(self, **cambios: Any) -> "OllamaClient":
+        return dataclasses.replace(self, **cambios)
 
     def complete_json(self, system: str, user: str, schema: dict[str, Any]) -> str:
         return self._chat(system, user, schema)
@@ -48,10 +55,13 @@ class OllamaClient:
         options: dict[str, Any] = {"temperature": self.temperature, "num_predict": self.max_tokens}
         if self.seed is not None:
             options["seed"] = self.seed
+        if self.num_ctx:
+            options["num_ctx"] = self.num_ctx
         body: dict[str, Any] = {
             "model": self.model,
             "stream": False,
             "think": self.think,
+            "keep_alive": self.keep_alive,
             "options": options,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
@@ -68,7 +78,20 @@ class OllamaClient:
                 data = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             raise LLMTransportError(f"Ollama ({self.url}): {exc}") from exc
+        ventana = self.num_ctx or VENTANA_OLLAMA
+        prompt = int(data.get("prompt_eval_count") or 0)
+        self.ultimo_uso = {
+            "tokens_prompt": prompt,
+            "tokens_respuesta": int(data.get("eval_count") or 0),
+            "ventana": ventana,
+            "ventana_justa": prompt + self.max_tokens > ventana,  # el prompt más la respuesta máxima no caben
+            "carga_s": round((data.get("load_duration") or 0) / 1e9, 2),
+            "total_s": round((data.get("total_duration") or 0) / 1e9, 2),
+        }
         return str(data.get("message", {}).get("content", ""))
+
+
+VENTANA_OLLAMA = 4096  # num_ctx por defecto de Ollama
 
 
 class LLMTransportError(RuntimeError):
@@ -210,6 +233,15 @@ class Interpretation:
     source: str  # "cache" | "llm" | "error"
     attempts: int
     errors: list[str]
+    uso: dict[str, Any] = field(default_factory=dict)  # tokens y tiempos de la última llamada (H026)
+
+
+def variante_de_cliente(client: LLMClient, temperatura: float | None, desplazamiento: int) -> LLMClient:
+    """ADR 0038: el mismo cliente con otra temperatura y otra semilla (si es un cliente con esos parámetros)."""
+    if temperatura is None or not dataclasses.is_dataclass(client) or not hasattr(client, "temperature"):
+        return client
+    semilla = getattr(client, "seed", None)
+    return dataclasses.replace(client, temperature=temperatura, seed=(semilla or 0) + desplazamiento)  # type: ignore[type-var]
 
 
 def interpret(
@@ -218,11 +250,16 @@ def interpret(
     facts: Mapping[str, Any],
     client: LLMClient,
     cache: LlmCache,
+    variante: int = 0,
 ) -> Interpretation:
+    """variante > 0 (ADR 0038): un reintento o un candidato extra; con spec.explorar usa esa temperatura y otra semilla."""
+    if variante and spec.explorar is not None:
+        client = variante_de_cliente(client, spec.explorar, variante)
     inputs = collect_inputs(spec.inputs, facts)
     schema = build_schema(resolver_enums(spec.output, facts))
     key_material = json.dumps(
-        {"model": client.model, "instructions": spec.instructions, "rules": spec.rules, "schema": schema, "inputs": inputs},
+        {"model": client.model, "instructions": spec.instructions, "rules": spec.rules, "schema": schema, "inputs": inputs,
+         **({"variante": variante} if variante and spec.explorar is not None else {})},
         ensure_ascii=False,
         sort_keys=True,
         default=str,
@@ -245,12 +282,14 @@ def interpret(
         + f"ESQUEMA DE SALIDA:\n{json.dumps(schema, ensure_ascii=False)}"
     )
     errors: list[str] = []
+    uso: dict[str, Any] = {}
     for attempt in range(1, spec.max_retries + 2):
         user = json.dumps({"datos": inputs}, ensure_ascii=False, indent=2, default=str)
         if errors:
             user += "\n\nTu respuesta anterior no era válida:\n" + "\n".join(errors)
         try:
             raw = client.complete_json(system, user, schema)
+            uso = dict(getattr(client, "ultimo_uso", None) or {})
         except (LLMTransportError, TimeoutError, ConnectionError) as exc:
             errors = [f"$: fallo de comunicación con el LLM: {exc}"]
             continue
@@ -262,8 +301,8 @@ def interpret(
         errors = validate(value, schema)
         if not errors:
             cache.put(cache_key, value, {"cell": cell_id, "model": client.model, "inputs": inputs})
-            return Interpretation(value, "llm", attempt, [])
-    return Interpretation(None, "error", spec.max_retries + 1, errors)
+            return Interpretation(value, "llm", attempt, [], uso)
+    return Interpretation(None, "error", spec.max_retries + 1, errors, uso)
 
 
 # --- ADR 0031: el código viaja como texto, no dentro de JSON -------------------------------
@@ -370,12 +409,14 @@ def _interpret_text(
         + _formato_texto(spec.output, campo_codigo)
     )
     errors: list[str] = []
+    uso: dict[str, Any] = {}
     for attempt in range(1, spec.max_retries + 2):
         user = ficha_de_datos(inputs)
         if errors:
             user += "\n\nTu respuesta anterior no era válida:\n" + "\n".join(errors)
         try:
             raw = client.complete_text(system, user)
+            uso = dict(getattr(client, "ultimo_uso", None) or {})
         except (LLMTransportError, TimeoutError, ConnectionError) as exc:
             errors = [f"$: fallo de comunicación con el LLM: {exc}"]
             continue
@@ -384,5 +425,5 @@ def _interpret_text(
             errors = validate(value, schema)
         if not errors:
             cache.put(cache_key, value, {"cell": cell_id, "model": client.model, "inputs": inputs})
-            return Interpretation(value, "llm", attempt, [])
-    return Interpretation(None, "error", spec.max_retries + 1, errors)
+            return Interpretation(value, "llm", attempt, [], uso)
+    return Interpretation(None, "error", spec.max_retries + 1, errors, uso)

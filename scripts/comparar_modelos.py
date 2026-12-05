@@ -52,6 +52,10 @@ def metrics(result: RunResult, seconds: float) -> dict[str, Any]:
         "tests_escritos": f.get("tests.escritos"),
         "sin_tests": list(f.get("tests.sin_tests") or []),
         "escenarios": _escenarios(f),
+        # H026: tokens y tiempo de carga de los modelos
+        "tokens_prompt_max": max((e.get("tokens_prompt") or 0 for e in llm_events), default=0),
+        "ventana_justa": sum(1 for e in llm_events if e.get("ventana_justa")),
+        "carga_modelos_s": round(sum(e.get("carga_s") or 0 for e in llm_events)),
         "implementadas": f.get("impl.hechas"),
         "tests": f"{f.get('pruebas.pasan', 0)}/{f.get('pruebas.total', 0)}",
         "vueltas_correccion": f.get("fase_correccion.loop.iteraciones"),
@@ -84,6 +88,9 @@ LABELS = {
     "tests_escritos": "Funciones con tests",
     "sin_tests": "Funciones sin tests",
     "escenarios": "Escenarios del usuario cumplidos",
+    "tokens_prompt_max": "Tokens del prompt más largo",
+    "ventana_justa": "Llamadas que no caben en la ventana",
+    "carga_modelos_s": "Tiempo cargando modelos (s)",
     "implementadas": "Funciones implementadas",
     "tests": "Tests en verde",
     "vueltas_correccion": "Vueltas de corrección",
@@ -131,7 +138,8 @@ def main() -> int:
         cache = LlmCache(None if args.no_cache else domain.root / ".brain_cache" / "llm.json")
         roles = {**domain.models, **dict(r.split("=", 1) for r in args.role_model)}
         default_client = OllamaClient(model=model)
-        role_clients = {r: OllamaClient(model=m, **({"max_tokens": domain.max_tokens[r]} if r in domain.max_tokens else {})) for r, m in roles.items()}
+        role_clients = {r: OllamaClient(model=m, **({"max_tokens": domain.max_tokens[r]} if r in domain.max_tokens else {}),
+                                        **({"num_ctx": domain.contexto[r]} if r in domain.contexto else {})) for r, m in roles.items()}
         clients = {model: default_client, **{c.model: c for c in role_clients.values()}}
         engine = Engine(domain, llm=default_client, cache=cache, config=EngineConfig(live_trace=args.trace), llms=role_clients)
         label = model + "".join(f" {r}={m}" for r, m in sorted(roles.items()))

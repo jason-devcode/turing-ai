@@ -219,3 +219,41 @@ class EnumDesdeFactTest(unittest.TestCase):
         funcion = schema["properties"]["pasos"]["items"]["properties"]["funcion"]
         self.assertEqual(funcion["enum"], ["alta", "valor"])
         self.assertNotIn("enum_from", funcion)
+
+
+class ExploracionTest(unittest.TestCase):
+    """ADR 0038: los reintentos exploran (otra temperatura y semilla) y se pueden pedir varios candidatos."""
+
+    def _cliente(self):
+        from dataclasses import dataclass, field
+
+        @dataclass
+        class Registro:
+            model: str = "fake"
+            temperature: float = 0.0
+            seed: int = 42
+            vistos: list = field(default_factory=list)
+
+            def complete_json(self, system, user, schema):
+                Registro.todos.append((self.temperature, self.seed))
+                return json.dumps({"x": "a"})
+
+        Registro.todos = []
+        return Registro
+
+    def test_variant_changes_temperature_and_seed(self):
+        from braincontext.llm import LlmCache, interpret
+        from braincontext.spec import LlmSpec
+
+        Cliente = self._cliente()
+        spec = LlmSpec("Responde.", [], {"x": {"type": "string"}}, 0, [], None, 0.5)
+        interpret("c", spec, {}, Cliente(), LlmCache(None), variante=0)
+        interpret("c", spec, {}, Cliente(), LlmCache(None), variante=2)
+        self.assertEqual(Cliente.todos, [(0.0, 42), (0.5, 44)])
+
+    def test_engine_asks_for_several_candidates_and_explores_on_retry(self):
+        Cliente = self._cliente()
+        cell = {"id": "c", "llm": {"instructions": "x", "inputs": [], "output": {"x": {"type": "string"}}, "explorar": 0.5, "candidatos": 2}}
+        res = Engine(load_domain(make_domain([cell], "c")), llm=Cliente()).run()
+        self.assertEqual(len(res.facts["c.candidatos"]), 2)
+        self.assertEqual(Cliente.todos, [(0.0, 42), (0.5, 43)])

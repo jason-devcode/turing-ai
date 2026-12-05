@@ -39,7 +39,8 @@ TIPOS_CONSOLA = frozenset({"conclusion", "summary", "stuck", "error"})
 def clientes(domain: Any, model: str, roles: dict[str, str], seed: int) -> tuple[OllamaClient, dict[str, OllamaClient]]:
     default = OllamaClient(model=model, seed=seed)
     por_rol = {
-        rol: OllamaClient(model=m, seed=seed, **({"max_tokens": domain.max_tokens[rol]} if rol in domain.max_tokens else {}))
+        rol: OllamaClient(model=m, seed=seed, **({"max_tokens": domain.max_tokens[rol]} if rol in domain.max_tokens else {}),
+                          **({"num_ctx": domain.contexto[rol]} if rol in domain.contexto else {}))
         for rol, m in roles.items()
     }
     return default, por_rol
@@ -179,7 +180,8 @@ def main() -> int:
             (out / nombre / f"r{r}.json").write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str), encoding="utf-8")
             print(f"== [{nombre}] r{r}: {m['tests']} tests en verde, {m['tests_escritos'] or 0}/{m['funciones']} funciones con tests"
                   f"{' (sin tests: ' + ', '.join(m['sin_tests']) + ')' if m['sin_tests'] else ''}, escenarios {m['escenarios']}: éxito {fila['pct']} %, "
-                  f"{fila['intentos_plan'] or '-'} intentos de plan, en {m['tiempo_s']} s", flush=True)
+                  f"{fila['intentos_plan'] or '-'} intentos de plan, en {m['tiempo_s']} s (cargando modelos {m['carga_modelos_s']} s; "
+                  f"prompt más largo {m['tokens_prompt_max']} tokens{', ' + str(m['ventana_justa']) + ' llamadas que no caben en la ventana' if m['ventana_justa'] else ''})", flush=True)
 
     resumenes = {e: resumen(fs) for e, fs in filas.items() if fs}
     md = tabla(plan, resumenes, filas)
