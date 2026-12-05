@@ -16,6 +16,10 @@ Estado del trabajo y lo que queda por hacer, para retomarlo. Última actualizaci
 | **8. CLI del inventario (en curso)** | 78,9–89,5 %, con el escenario del usuario **sin cumplir** en la última medición completa (antes de los últimos cambios) |
 | 9–11. Ventas e informes en la CLI, API HTTP, web | Sin empezar |
 
+> **2026-12-04, escalera completa 1–8:** 24 de 24 ejecuciones al 100 %; el peldaño 8 cumple el escenario en 3 de 3 ([medición](mediciones/2026-12-04-escalera-1-8.md)). Las filas de arriba son anteriores a esta medición.
+>
+> **Calidad pendiente (sin tocar por ahora, decisión del usuario):** en el peldaño 5 el implementador copia sus métodos de test dentro de la función (código muerto que no se detecta).
+
 ## Peldaño 8: en qué punto está
 
 Lo que ya funciona:
