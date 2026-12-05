@@ -1747,3 +1747,24 @@ class CorreccionRechazadaCuentaTest(unittest.TestCase):
                      **{f"cambio.{k}": v for k, v in cambio.items()}}
             descartados = evaluate(cell.writes["correccion.descartados"], facts)
         self.assertEqual(_dev_tools().objetivo_obligado(None, descartados, t), "reimplementar")
+
+
+class BordeDuplicadoTest(unittest.TestCase):
+    """ADR 0030: ninguna función duplica un borde de entrada y salida que ya existe en el plan (peldaño 8, r2)."""
+
+    PLAN = {"cargar_inventario": {"nombre": "cargar_inventario", "modulo": "almacen", "archivo": "tienda/almacen.py", "tipo": "entrada_salida",
+                                  "efecto": "lee el inventario desde el fichero JSON de la ruta"},
+            "orden_valor": {"nombre": "orden_valor", "modulo": "cli", "archivo": "tienda/cli.py", "tipo": "entrada_salida", "efecto": "escribe mensajes"}}
+
+    def test_opening_files_outside_the_io_functions_is_rejected(self):
+        codigo = ("def orden_valor(args):\n    with open('tienda.json') as f:\n        inventario = json.load(f)\n"
+                  "    print(len(inventario))\n    return 0\n")
+        err, _, _ = _dev_tools()._check_function(codigo, "orden_valor", ["args"], self.PLAN, "tienda/cli.py")
+        self.assertIn("usa cargar_inventario(...)", err)
+
+    def test_the_io_function_itself_and_callers_are_fine(self):
+        tools = _dev_tools()
+        propia = "def cargar_inventario(ruta):\n    with open(ruta) as f:\n        return json.load(f)\n"
+        self.assertIsNone(tools._check_function(propia, "cargar_inventario", ["ruta"], self.PLAN, "tienda/almacen.py")[0])
+        llama = "def orden_valor(args):\n    inventario = cargar_inventario('tienda.json')\n    print(len(inventario))\n    return 0\n"
+        self.assertIsNone(tools._check_function(llama, "orden_valor", ["args"], self.PLAN, "tienda/cli.py")[0])

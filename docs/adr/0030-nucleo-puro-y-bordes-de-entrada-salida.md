@@ -40,3 +40,9 @@ Consecuencias en la red:
 - La red podrá planificar los peldaños 6 a 11, que se basan todos en entrada y salida.
 - Los peldaños 1 a 5 no deberían cambiar, porque solo tienen funciones de cálculo. Se comprueba volviendo a medirlos.
 - Desaparece otra normalización a medida (quitar los imports de los tests); su trabajo lo hace la validación estándar.
+
+## Ampliación (2026-12-04): el motor comprueba que los bordes no se duplican
+
+En el peldaño 8 (r2), `orden_valor` abría `tienda.json` por su cuenta en lugar de llamar a `cargar_inventario`, aunque la especificación dice «usando las funciones de `almacen`»; las correcciones acabaron imprimiendo literalmente el texto del error para que coincidiera con la salida. Una instrucción más no lo arregla: la regla ya estaba en lo que recibe el modelo.
+
+Por eso la regla de diseño pasa a ser una comprobación del motor: si el plan tiene funciones de `entrada_salida` cuyo efecto es leer o escribir ficheros, ninguna función de otro módulo puede llamar a `open()`; se rechaza con el error «usa cargar_inventario(...), guardar_inventario(...) en lugar de open()».

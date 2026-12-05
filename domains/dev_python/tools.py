@@ -1105,6 +1105,24 @@ def _extraer_funcion(text: str, tree: ast.Module, nombre: str, plan: dict[str, d
         return text, tree
 
 
+_PALABRAS_FICHERO = re.compile(r"\b(fichero|archivo|json|ruta|disco)\b", re.I)
+
+
+def _borde_duplicado(nodo: ast.FunctionDef | ast.AsyncFunctionDef, nombre: str, plan: dict[str, dict[str, Any]]) -> str | None:
+    """ADR 0030: si el plan tiene funciones dedicadas a leer o escribir ficheros, ninguna otra abre ficheros por su cuenta:
+    las llama. Devuelve el error con las funciones que debe usar, o None."""
+    bordes = [f for n, f in plan.items() if n != nombre and f.get("tipo") == "entrada_salida"
+              and _PALABRAS_FICHERO.search(str(f.get("efecto") or ""))]
+    if not bordes or (plan.get(nombre) or {}).get("modulo") in {f.get("modulo") for f in bordes}:
+        return None
+    abre = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "open" for n in ast.walk(nodo))
+    if not abre:
+        return None
+    usar = ", ".join(f"{f['nombre']}(...)" for f in bordes)
+    return (f"{nombre} abre ficheros por su cuenta, pero el sistema ya tiene funciones para eso: usa {usar} "
+            f"(se importan solas) en lugar de open()")
+
+
 def _check_function(
     codigo: Any, nombre: str, arg_names: list[str] | None,
     plan: dict[str, dict[str, Any]] | None = None, archivo: str | None = None, notas: list[str] | None = None,
@@ -1143,6 +1161,8 @@ def _check_function(
         return f"la función debe mantener los parámetros {arg_names}; tiene {_arg_names(node)}", "", []
     if any(isinstance(n, ast.Raise) and n.exc is not None and "NotImplementedError" in ast.unparse(n.exc) for n in ast.walk(node)):
         return "la función sigue lanzando NotImplementedError; impleméntala", "", []
+    if plan and (err_borde := _borde_duplicado(node, nombre, plan)):  # ADR 0030: los bordes son finos y el resto delega en ellos
+        return err_borde, "", []
     if plan:
         for n in ast.walk(node):
             if n is not node and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in plan:
