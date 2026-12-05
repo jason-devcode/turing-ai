@@ -1553,6 +1553,7 @@ def aplicar_correccion(
     res = _aplicar_correccion(ctx, info, objetivo, codigo, imports, funciones, obligado, etiqueta)
     res.setdefault("test", info.get("test") if isinstance(info, dict) else None)
     res["vuelta"] = vuelta
+    res["etiqueta"] = etiqueta or "correccion"
     return res
 
 

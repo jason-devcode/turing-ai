@@ -1713,3 +1713,20 @@ class OrdenesDelMotorTest(unittest.TestCase):
         self.assertTrue(main["generada"])
         alta = next(f for f in res["funciones"] if f["nombre"] == "orden_alta")
         self.assertIn("Producto A1 dado de alta", alta["especificacion"])  # recibe la parte del contexto que la describe
+
+
+class ReimplementacionRechazadaTest(unittest.TestCase):
+    def test_rejected_reimplementations_count_and_the_loop_moves_on(self):
+        """Peldaño 8, r3: 4 reimplementaciones rechazadas seguidas; el ciclo repetía la misma acción."""
+        from braincontext import Engine
+
+        domain = load_domain(REPO / "domains" / "dev_python", project_root=Path(tempfile.mkdtemp(prefix="bc_rr_")))
+        cell = domain.cells["corregir"] if isinstance(domain.cells, dict) else next(c for c in domain.cells if c.id == "corregir")
+        from braincontext.expr import evaluate
+        t = "tests.test_escenarios.TestEscenarios.test_escenario_1"
+        facts = {"correccion.descartados": [], "corregir.sin_efecto": False, "cambio": {"ok": False, "etiqueta": "reimplementacion", "test": t, "error": "52 líneas"},
+                 "cambio.ok": False, "cambio.etiqueta": "reimplementacion", "cambio.test": t, "cambio.error": "52 líneas"}
+        nuevos = evaluate(cell.writes["correccion.descartados"], facts)
+        self.assertEqual(len(nuevos), 1)
+        impl = f"implementacion en main no arregló {t} (siguió fallando)"
+        self.assertEqual(_dev_tools().objetivo_obligado(None, [impl, impl] + nuevos, t), "implementacion")  # ya no vuelve a pedir reimplementar

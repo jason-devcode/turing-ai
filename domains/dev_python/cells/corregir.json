@@ -70,7 +70,7 @@
     ]
   },
   "writes": {
-    "correccion.descartados": "correccion.descartados + ([cambio.objetivo + ' en ' + cambio.new_path + ' no arregló ' + cambio.test + ' (siguió fallando)'] if corregir.sin_efecto else [])",
+    "correccion.descartados": "correccion.descartados + ([cambio.objetivo + ' en ' + cambio.new_path + ' no arregló ' + cambio.test + ' (siguió fallando)'] if corregir.sin_efecto else []) + (['reimplementacion en ' + str(get('cambio.test')) + ' no arregló ' + str(get('cambio.test')) + ' (rechazada: ' + str(get('cambio.error')) + ')'] if get('cambio.ok') == false and get('cambio.etiqueta') == 'reimplementacion' else [])",
     "corregir.obligado": "null"
   },
   "act": [
