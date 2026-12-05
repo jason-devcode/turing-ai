@@ -63,10 +63,12 @@
         "enum": [
           "implementacion",
           "test"
-        ]
+        ],
+        "opcional": true
       },
       "explicacion": {
-        "type": "string"
+        "type": "string",
+        "opcional": true
       },
       "codigo": {
         "type": "code",
