@@ -350,7 +350,7 @@ class H010Test(unittest.TestCase):
         from braincontext import SpecError
 
         domain = load_domain(REPO / "domains" / "dev_python")
-        self.assertEqual(domain.max_tokens, {"codigo": 1024})
+        self.assertEqual(domain.max_tokens, {"lenguaje": 4096, "codigo": 4096})
         from .helpers import make_domain
 
         root = make_domain([{"id": "n"}], entry="n")
