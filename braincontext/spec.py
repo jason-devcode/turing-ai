@@ -125,7 +125,7 @@ _CELL_KEYS = {
 _DOMAIN_KEYS = {"name", "description", "entry", "facts", "project_root", "permissions", "model", "models", "max_tokens", "contexto"}
 _PERMISSIONS = {"write", "exec"}
 _JSON_TYPES = {"string", "number", "integer", "boolean", "array", "object", "null"}
-_SCHEMA_KEYS = {"type", "enum", "enum_from", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
+_SCHEMA_KEYS = {"type", "enum", "enum_from", "opcional", "minimum", "maximum", "items", "description", "properties", "required", "minItems", "maxItems", "language"}
 
 
 class _Collector:

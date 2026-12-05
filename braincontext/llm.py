@@ -160,8 +160,11 @@ def resolver_enums(schema: Any, facts: Mapping[str, Any]) -> Any:
 
 
 def build_schema(output: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-    props = {k: _complete_schema(v) for k, v in output.items()}
-    return {"type": "object", "properties": props, "required": list(output), "additionalProperties": False}
+    """ADR 0041: un campo con "opcional": true no es obligatorio (por ejemplo, metadatos que el motor decide por el
+    contenido); si falta, vale None."""
+    props = {k: _complete_schema({c: x for c, x in v.items() if c != "opcional"}) for k, v in output.items()}
+    requeridos = [k for k, v in output.items() if not v.get("opcional")]
+    return {"type": "object", "properties": props, "required": requeridos, "additionalProperties": False}
 
 
 def collect_inputs(keys: list[str], facts: Mapping[str, Any]) -> dict[str, Any]:
@@ -319,9 +322,10 @@ def codigo_de_salida(output: Mapping[str, dict[str, Any]]) -> str | None:
 
 
 def _describir_campo(nombre: str, schema: Mapping[str, Any]) -> str:
+    opcional = " (opcional)" if schema.get("opcional") else ""
     if "enum" in schema:
-        return f"{nombre}: uno de {' | '.join(map(str, schema['enum']))}"
-    return f"{nombre}: {schema.get('description') or schema.get('type', 'texto')} (en una sola línea)"
+        return f"{nombre}: uno de {' | '.join(map(str, schema['enum']))}{opcional}"
+    return f"{nombre}: {schema.get('description') or schema.get('type', 'texto')} (en una sola línea){opcional}"
 
 
 def _formato_texto(output: Mapping[str, dict[str, Any]], campo_codigo: str) -> str:

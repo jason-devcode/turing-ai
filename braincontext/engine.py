@@ -220,7 +220,7 @@ class Engine:
         if f"{cell.id}.llm_error" in self._facts:
             self._store(f"{cell.id}.llm_error", None)
         for prop in cell.llm.output:
-            self._set(cell.id, depth, f"{cell.id}.{prop}", result.output[prop], f"llm:{result.source}")
+            self._set(cell.id, depth, f"{cell.id}.{prop}", result.output.get(prop), f"llm:{result.source}")
 
     def _checks(self, cell: CellSpec, depth: int) -> None:
         for check in cell.checks:

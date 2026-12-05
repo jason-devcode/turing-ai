@@ -267,3 +267,22 @@ class MetadatosNormalizadosTest(unittest.TestCase):
         valor, errores = parse_text_response("**Objetivo**: Implementación\n```python\nx = 1\n```", output, "codigo")
         self.assertEqual(errores, [])
         self.assertEqual(valor["objetivo"], "implementacion")
+
+
+class CamposOpcionalesTest(unittest.TestCase):
+    def test_optional_metadata_may_be_missing(self):
+        """Peldaño 8 (r2): el modelo devolvió solo las ediciones, sin 'objetivo:' ni 'explicacion:'."""
+        from braincontext.llm import LlmCache, interpret
+        from braincontext.spec import LlmSpec
+
+        class Texto:
+            model = "fake"
+
+            def complete_text(self, system, user):
+                return "```python\n<<<<<<< BUSCAR\nx = 1\n=======\nx = 2\n>>>>>>> REEMPLAZAR\n```"
+
+        output = {"objetivo": {"enum": ["implementacion", "test"], "opcional": True}, "explicacion": {"type": "string", "opcional": True},
+                  "codigo": {"type": "code", "language": "python"}}
+        r = interpret("reparar", LlmSpec("Corrige.", [], output, 0, [], None), {}, Texto(), LlmCache(None))
+        self.assertIsNotNone(r.output, r.errors)
+        self.assertIn("BUSCAR", r.output["codigo"])
