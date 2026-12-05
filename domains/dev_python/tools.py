@@ -1534,7 +1534,8 @@ def aplicar_ediciones(original: str, ediciones: str) -> tuple[str, str | None]:
         sitios = [i for i in range(len(lineas) - n + 1) if [l.strip() for l in lineas[i:i + n]] == objetivo]
         if len(sitios) != 1:
             primera = buscar.strip().splitlines()[0][:80]
-            return original, (f"el texto de BUSCAR no aparece en el bloque ('{primera}'): cópialo exactamente del código actual"
+            return original, (f"el texto de BUSCAR no aparece en el bloque ('{primera}'): BUSCAR tiene que copiar líneas del "
+                              f"código actual de la función, no de la salida del programa ni del mensaje de error"
                               if not sitios else _ambiguo(texto, buscar))
         i = sitios[0]
         sangria_real = lineas[i][: len(lineas[i]) - len(lineas[i].lstrip())]
