@@ -137,7 +137,7 @@ Cada fallo se reprodujo primero como caso concreto (con el plan y la semilla de 
 - [ ] Peldaño 8: CLI del inventario y escenarios de uso comprobados por la red (`ejemplos/n8_cli_inventario.md`, [ADR 0033](../adr/0033-escenarios-del-usuario-como-aceptacion.md)). Para no subir de golpe a 5 módulos (el planificador admite 4), la CLI se monta sobre el inventario y el almacén; las ventas pasan al peldaño 9.
 - [ ] Peldaño 9: informes; aplicación completa en varios módulos.
 - [ ] Peldaño 10: API HTTP (FastAPI o Flask) con su entorno virtual y su `requirements.txt`.
-- [ ] Peldaño 11: web de la tienda (HTML, CSS y JavaScript servidos por la API) y escenarios comprobados con el servidor arrancado.
+- [ ] Peldaño 11: web de la tienda (HTML, CSS y JavaScript servidos por la API) y escenarios comprobados con el servidor arrancado. Se hará con el catálogo de componentes de [H028](H028-web-con-catalogo-de-componentes.md) ([ADR 0042](../adr/0042-catalogo-de-componentes-web.md)).
 
 ### H025.4 — Comparación de modelos sobre la escalera
 

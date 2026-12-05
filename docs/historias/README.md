@@ -47,3 +47,4 @@ Cada documento recoge un requisito **tal como se dictó** y **cómo se interpret
 | [H025](H025-peldanos-de-aplicacion.md) | Peldaños con forma de aplicación y lista de modelos para probarlos después | En curso |
 | [H026](H026-diagnostico-peldano-8.md) | Diagnóstico real de por qué falla el peldaño 8 | En curso |
 | [H027](H027-modelos-mas-pequenos.md) | Probar modelos más pequeños con la red mejorada | En curso |
+| [H028](H028-web-con-catalogo-de-componentes.md) | Web con un catálogo de componentes Material 3 y reglas de experiencia de usuario | Propuesta |
