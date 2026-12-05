@@ -18,6 +18,7 @@ PLAN = {
     "descripcion": "Operaciones de ejemplo",
     "arquetipo": "biblioteca",
     "mensaje_orden_no_valida": "",
+    "ordenes": [],
     "modulos": [{
         "nombre": "aritmetica",
         "proposito": "operaciones",
@@ -1690,3 +1691,25 @@ class NombresConTildesTest(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertIn("valor_almacen([])", ctx.read_text("tests/test_m.py"))
 
+
+
+class OrdenesDelMotorTest(unittest.TestCase):
+    """ADR 0036: las órdenes de la CLI las decide el motor a partir de la lista que da el modelo."""
+
+    def test_engine_creates_command_functions_from_the_list(self):
+        contexto = (REPO / "domains" / "dev_python" / "ejemplos" / "n8_cli_inventario.md").read_text(encoding="utf-8")
+        modulos = [  # como en la medición: el modelo propone un único main que lo hace todo
+            {"nombre": "inventario", "funciones": [{"nombre": "valor_almacen", "tipo": "calculo", "firma": "valor_almacen(inv: list) -> float",
+                                                    "descripcion": "x", "devuelve": "valor en euros", "ejemplos": []}]},
+            {"nombre": "cli", "funciones": [{"nombre": "main", "firma": "main(argv: list[str]) -> int", "descripcion": "Interpreta la orden",
+                                             "devuelve": "código", "efecto": "escribe mensajes por la salida", "seccion": "Módulo `cli`"}]}]
+        res = _dev_tools().validar_plan(None, paquete="tienda", arquetipo="cli", contexto=contexto, modulos=modulos, max_funciones=2,
+                                        ordenes=["alta", "valor", "agotados", "vender"], mensaje_orden_no_valida="Orden no válida")
+        self.assertTrue(res["ok"], res["errores"])
+        nombres = [f["nombre"] for f in res["funciones"]]
+        self.assertEqual(nombres, ["valor_almacen", "orden_alta", "orden_valor", "orden_agotados", "main"])
+        self.assertTrue(any("orden 'vender' descartada" in n for n in res["normalizaciones"]))  # solo sale en el escenario, como no válida
+        main = next(f for f in res["funciones"] if f["nombre"] == "main")
+        self.assertTrue(main["generada"])
+        alta = next(f for f in res["funciones"] if f["nombre"] == "orden_alta")
+        self.assertIn("Producto A1 dado de alta", alta["especificacion"])  # recibe la parte del contexto que la describe

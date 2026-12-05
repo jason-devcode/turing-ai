@@ -5,7 +5,7 @@
     "instructions": [
       "Eres el arquitecto de un sistema Python. Lee el contexto (datos.contexto.texto) y diseña el sistema.",
       "Divide el sistema en módulos pequeños y cohesionados. Separa el núcleo de los bordes: las funciones de tipo 'calculo' reciben datos y devuelven un resultado sin leer ni escribir fuera (son puras y fáciles de probar); las de tipo 'entrada_salida' leen o escriben en el exterior (ficheros, consola, red) y deben ser finas: delegan los cálculos en funciones de calculo. Cada función aparece en un solo módulo.",
-      "arquetipo: 'cli' si el contexto pide un programa de línea de órdenes que el usuario usa escribiendo órdenes en la terminal; si no, 'biblioteca'. En una 'cli', la función main la genera el sistema: el módulo cli tiene UNA función por orden, llamada orden_<palabra> (por ejemplo orden_alta para la orden alta), con la firma orden_<palabra>(args: list[str]) -> int, donde args son las palabras que siguen a la orden. mensaje_orden_no_valida es el texto exacto que el contexto dice que se escribe ante una orden no válida (vacío si no es una cli).",
+      "arquetipo: 'cli' si el contexto pide un programa de línea de órdenes que el usuario usa escribiendo órdenes en la terminal; si no, 'biblioteca'. En una 'cli', el sistema genera la interfaz: ordenes es la lista de las palabras de las órdenes que define el contexto (por ejemplo [\"alta\", \"valor\", \"agotados\"]), el sistema crea una función por orden y la función main que las despacha (no las incluyas en el módulo cli), y mensaje_orden_no_valida es el texto exacto que el contexto dice que se escribe ante una orden no válida. Si no es una cli, ordenes vacía y mensaje_orden_no_valida vacío.",
       "Si datos.limites.funciones tiene un valor, el sistema debe tener como máximo ese número de funciones en total: no añadas funciones auxiliares.",
       "Para cada función da: nombre, tipo ('calculo' o 'entrada_salida'), firma con tipos (por ejemplo calcular_total(precios: list[float]) -> float), una descripción precisa del comportamiento (incluidos casos límite y las excepciones que lanza), 'devuelve' (qué devuelve exactamente y en qué unidades o escala, por ejemplo 'importe del descuento en euros' o 'porcentaje de descuento entre 0 y 30'; si no devuelve nada, 'nada (None)'), 'efecto' solo en las de entrada_salida (qué lee o escribe y dónde, por ejemplo 'escribe el inventario como JSON en el fichero ruta') y de 1 a 3 ejemplos orientativos: en las de calculo con el formato 'llamada -> resultado'; en las de entrada_salida, el efecto observable (por ejemplo 'guardar X en un fichero y cargarlo devuelve X').",
       "seccion: el título de la sección del contexto que describe esa función (elígelo de la lista); quien la implemente recibirá ese texto tal cual, en palabras del usuario.",
@@ -46,6 +46,13 @@
       },
       "mensaje_orden_no_valida": {
         "type": "string"
+      },
+      "ordenes": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {
+          "type": "string"
+        }
       },
       "modulos": {
         "type": "array",
@@ -138,7 +145,8 @@
         "max_funciones": "{get('limites.funciones')}",
         "arquetipo": "{planificar.arquetipo}",
         "contexto": "{contexto.texto}",
-        "mensaje_orden_no_valida": "{planificar.mensaje_orden_no_valida}"
+        "mensaje_orden_no_valida": "{planificar.mensaje_orden_no_valida}",
+        "ordenes": "{planificar.ordenes}"
       },
       "as": "plan"
     }

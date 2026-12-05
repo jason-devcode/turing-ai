@@ -377,7 +377,40 @@ CONTRATO_ARGV = ("argv son las palabras de la orden SIN el nombre del programa: 
                  "(por ejemplo, para 'alta A1 Mesa 50 3', argv es ['alta', 'A1', 'Mesa', '50', '3']).")
 
 
-def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str]) -> tuple[Any, bool]:
+def _seccion_que_menciona(contexto: str, palabra: str) -> str:
+    """El título de la sección más concreta del contexto que menciona `palabra` (entre comillas invertidas)."""
+    lineas = contexto.splitlines()
+    candidatas = [(fin - inicio, t) for _, t, inicio, fin in _secciones(contexto) if f"`{palabra}" in "\n".join(lineas[inicio:fin])]
+    return min(candidatas)[1] if candidatas else ""
+
+
+def _ordenes_del_motor(fns: list[dict[str, Any]], ordenes: Any, contexto: str, normalizaciones: list[str]) -> int:
+    """ADR 0036: el modelo da la lista de órdenes; el motor crea las funciones orden_<palabra> que falten. Cada palabra
+    debe aparecer en la especificación de la CLI (la sección del contexto que el planificador eligió para main, o todo
+    el contexto si no la hay): una orden que solo sale en un escenario, por ejemplo como orden no válida, no cuenta.
+    Devuelve cuántas funciones ha creado."""
+    main = next((f for f in fns if normalize_ident(f.get("nombre")) == "main"), None)
+    especificacion = seccion_del_contexto(contexto, main.get("seccion")) if main and main.get("seccion") else ""
+    contexto = especificacion or contexto
+    existentes = {normalize_ident(f.get("nombre")) for f in fns}
+    creadas = 0
+    for orden in ordenes if isinstance(ordenes, list) else []:
+        palabra = normalize_ident(str(orden).strip().strip("`").split()[0]) if str(orden).strip() else None
+        if not palabra or f"orden_{palabra}" in existentes:
+            continue
+        if f"`{palabra}" not in contexto:
+            normalizaciones.append(f"arquetipo cli: orden '{orden}' descartada (no aparece en la especificación de la CLI)")
+            continue
+        fns.append({"nombre": f"orden_{palabra}",
+                    "descripcion": f"Ejecuta la orden `{palabra}` exactamente como la describe la especificación del usuario.",
+                    "seccion": _seccion_que_menciona(contexto, palabra)})
+        existentes.add(f"orden_{palabra}")
+        creadas += 1
+        normalizaciones.append(f"arquetipo cli: el motor crea orden_{palabra}")
+    return creadas
+
+
+def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str], ordenes: Any = None, contexto: str = "") -> tuple[Any, int]:
     """ADR 0034: en una aplicación de línea de órdenes, la interfaz la fija el motor: cli.main(argv: list[str]) -> int.
     El modelo describe qué hace; el nombre, el módulo y la firma no los elige él. Devuelve (módulos, se_añadió_main)."""
     if not isinstance(modulos, list):
@@ -404,6 +437,7 @@ def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str]) -> tuple[An
         modulos = [*modulos, cli]
         normalizaciones.append("arquetipo cli: se añade el módulo cli")
     fns = [f for f in (cli.get("funciones") or []) if isinstance(f, dict)]
+    anadidas = _ordenes_del_motor(fns, ordenes, contexto, normalizaciones)  # ADR 0036: las órdenes las decide el motor
     ordenes = [f for f in fns if (normalize_ident(f.get("nombre")) or "").startswith("orden_")]
     main = next((f for f in fns if normalize_ident(f.get("nombre")) == "main"), None)
     anadida = False
@@ -437,7 +471,7 @@ def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str]) -> tuple[An
     main.update(nombre="main", firma=FIRMA_MAIN, tipo="entrada_salida", formula="",
                 devuelve="código de salida: 0 si la orden va bien y 1 si hay un error")
     cli["funciones"] = fns
-    return modulos, anadida
+    return modulos, anadidas + (1 if anadida else 0)
 
 
 def _despachador(ordenes: list[str], mensaje: str) -> str:
@@ -454,7 +488,7 @@ def _despachador(ordenes: list[str], mensaje: str) -> str:
 
 def validar_plan(
     ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
-    arquetipo: Any = None, contexto: Any = None, mensaje_orden_no_valida: Any = None,
+    arquetipo: Any = None, contexto: Any = None, mensaje_orden_no_valida: Any = None, ordenes: Any = None,
 ) -> dict[str, Any]:
     """Valida el plan del LLM. Normaliza lo mecánico (ADR 0014) y devuelve errores concretos del resto."""
     errores: list[str] = []
@@ -475,12 +509,12 @@ def validar_plan(
     modulos = _deduplicar_funciones(modulos, normalizaciones)
     arquetipo = normalize_ident(arquetipo) if isinstance(arquetipo, str) else None
     arquetipo = arquetipo if arquetipo in ARQUETIPOS else "biblioteca"
-    main_anadida = False
+    del_motor = 0
     if arquetipo == "cli":
-        modulos, main_anadida = _aplicar_arquetipo_cli(modulos, normalizaciones)
+        modulos, del_motor = _aplicar_arquetipo_cli(modulos, normalizaciones, ordenes, str(contexto or ""))
     limite = max_funciones if isinstance(max_funciones, int) and not isinstance(max_funciones, bool) and max_funciones > 0 else None
-    if limite is not None and main_anadida:
-        limite += 1  # la función que añade el motor no cuenta contra el límite del modelo
+    if limite is not None and del_motor:
+        limite += del_motor  # las funciones que añade el motor no cuentan contra el límite del modelo
     if limite is not None:
         modulos = _fusionar_variantes(modulos, limite, normalizaciones)
     propuestas = [f for m in (modulos if isinstance(modulos, list) else []) if isinstance(m, dict)

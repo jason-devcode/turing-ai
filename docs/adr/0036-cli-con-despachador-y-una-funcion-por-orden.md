@@ -14,7 +14,7 @@ El diagnóstico del peldaño 8 ([H026](../historias/H026-diagnostico-peldano-8.m
 
 ## Decisión
 
-1. **El plan de una CLI tiene una función por orden** en el módulo `cli`: `orden_<palabra>(args: list[str]) -> int`, donde `args` son las palabras que siguen a la orden. El motor fija la firma; el modelo describe qué hace cada orden.
+1. **El plan de una CLI tiene una función por orden** en el módulo `cli`: `orden_<palabra>(args: list[str]) -> int`, donde `args` son las palabras que siguen a la orden. **Las crea el motor:** el planificador solo da la lista de órdenes (`ordenes`), y cada una tiene que aparecer en la especificación de la CLI (la sección del contexto de `main`); una palabra que solo sale en un escenario, por ejemplo como orden no válida, se descarta. Cada función de orden recibe como especificación la sección del contexto que la describe. (Primera versión: se pedía al planificador que propusiera las funciones; en las 3 repeticiones de la medición del 2026-12-04 propuso un único `main`, que no cabía en 40 líneas.)
 2. **El motor genera `main`** de forma determinista: un diccionario `ORDENES = {"alta": orden_alta, …}`; si `argv` está vacío o la orden no existe, escribe el mensaje de orden no válida del contexto (`mensaje_orden_no_valida` del plan, anclado al contexto) y devuelve 1; si existe, devuelve lo que devuelva su función. `main` no se implementa ni se corrige con el modelo.
 3. **Tests:** los de las funciones de orden son los escenarios del usuario (como `main` en [ADR 0034](0034-arquetipo-cli.md)); el modelo no escribe tests de la CLI.
 4. **Quien implementa `orden_X` recibe los pasos del escenario que ejecutan esa orden** como tabla («args → lo que debe escribir → código»), no enterrados en el código del test.
