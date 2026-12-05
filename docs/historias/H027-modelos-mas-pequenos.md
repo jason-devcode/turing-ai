@@ -23,6 +23,10 @@ Con la red mejorada (ADR 0030–0041), medir hasta dónde llegan modelos más pe
 | D | `qwen3:0.6b` | `qwen2.5-coder:0.5b` | el mínimo de cada familia |
 
 - **Orden:** primero la combinación D y después la C (decisión del usuario: «pirmero el D», «Primer D y luego C»); A y B quedan para después.
+- **Cambio sobre la marcha (2026-12-04):**
+  - La D no pasa del plan: con `qwen3:0.6b` los 3 intentos de plan del peldaño 1 devuelven la firma con el cuerpo de la función y se rechazan (0 % en 2 repeticiones; la tercera quedó cortada). El usuario la paró y lanzó solo la C.
+  - La C pasa el peldaño 1 (3/3 al 100 %), pero en el peldaño 4 `qwen3:1.7b` declara «escribe … en un fichero» en tres cálculos puros y pierde los resultados de los ejemplos. El motor los trata como entrada y salida y los tests salen sin sentido (`precio_con_iva(ruta)`).
+  - Decisión del usuario: «entonces combinemos el de codigo del C con un planificador que sabemos que hace bien los planes». Se para la C y se mide la **B** (`qwen3:4b` + `qwen2.5-coder:1.5b`), para medir el modelo de código pequeño con un plan bueno.
 - **Peldaños:** 1 (una función), 4 (dos módulos), 6 (entrada y salida a ficheros) y 8 (CLI completa), uno por tipo de dificultad; 3 repeticiones cada uno.
 - **Se registra** el éxito, los escenarios, las funciones con tests, el tiempo, los tokens, las respuestas cortadas y los intentos de plan. Resultado en `docs/mediciones/`, también si fallan.
 
