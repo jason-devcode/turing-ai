@@ -53,3 +53,4 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0039](0039-funciones-pequenas-y-modelos-cargados.md) | Funciones pequeñas y modelos cargados en memoria | Aceptado |
 | [0040](0040-seccion-del-contexto-por-funcion.md) | Cada función recibe la parte del contexto del usuario que la describe | Aceptado |
 | [0041](0041-el-motor-decide-por-el-contenido.md) | El motor decide por el contenido, no por las etiquetas, y extrae lo que corresponde | Aceptado |
+| [0042](0042-catalogo-de-componentes-web.md) | La web se escribe con un catálogo de componentes Material 3 (Tailwind) y reglas de UX comprobadas | Propuesto |

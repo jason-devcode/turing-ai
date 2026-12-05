@@ -54,7 +54,8 @@ Siguiente paso:
 - **Peldaños 10–11:** API HTTP (FastAPI o Flask) y web con HTML, CSS y JavaScript servidos por la API. Necesitan:
   - un arquetipo «API web», con el mismo patrón que el de la CLI;
   - un entorno virtual y un `requirements.txt` por proyecto;
-  - validación de ficheros que no son Python.
+  - validación de ficheros que no son Python;
+  - para la web, un catálogo de componentes Material 3 con Tailwind, con fichas y reglas de UX comprobadas ([H028](historias/H028-web-con-catalogo-de-componentes.md), [ADR 0042](adr/0042-catalogo-de-componentes-web.md), propuesto).
 - **Comparación de modelos** por debajo de 7B sobre la escalera ([docs/modelos-candidatos.md](modelos-candidatos.md), H025.4).
 - **[H022](historias/H022-parches-frente-a-soluciones.md) sigue abierta:** propuesta por capas (núcleo verificado, validación estándar, arquetipos y peldaños con forma de aplicación).
 
