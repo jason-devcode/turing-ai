@@ -113,7 +113,7 @@ def main() -> int:
     parser.add_argument("--estrategias", nargs="+", default=["llm", "ejemplos"], choices=["llm", "ejemplos"])
     parser.add_argument("--repeticiones", type=int, default=3)
     parser.add_argument("--out", default="workspace/medicion")
-    parser.add_argument("--model", default="qwen2.5-coder:3b", help="modelo por defecto")
+    parser.add_argument("--model", default=None, help="modelo por defecto (por omisión, el de domain.json)")
     parser.add_argument("--role-model", action="append", default=[], metavar="ROL=MODELO")
     parser.add_argument("--role-contexto", action="append", default=[], metavar="ROL=TOKENS",
                         help="ventana de contexto (num_ctx) de un rol, en lugar de la de domain.json; p. ej. codigo=8192 para que un modelo grande quepa en la GPU")
@@ -140,6 +140,7 @@ def main() -> int:
             extra[clave] = json.loads(valor)
         except json.JSONDecodeError:
             extra[clave] = valor
+    args.model = args.model or load_domain(DOMINIO).model
     roles = {**load_domain(DOMINIO).models, **dict(r.split("=", 1) for r in args.role_model)}
     ventanas = {rol: int(n) for rol, n in (r.split("=", 1) for r in args.role_contexto)}
 

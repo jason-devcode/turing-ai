@@ -3,10 +3,10 @@
   "description": "Construye un proyecto Python a partir de un contexto: plan, estructura, tests primero, implementación por bloques, corrección sin regresiones y red de negocio propia.",
   "entry": "inicio",
   "project_root": "../../workspace/proyecto",
-  "model": "qwen2.5-coder:3b",
+  "model": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS",
   "models": {
-    "lenguaje": "qwen3:4b",
-    "codigo": "qwen2.5-coder:3b"
+    "lenguaje": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS",
+    "codigo": "hf.co/unsloth/Qwen3-8B-GGUF:IQ4_XS"
   },
   "max_tokens": {
     "lenguaje": 4096,
@@ -14,7 +14,7 @@
   },
   "contexto": {
     "lenguaje": 8192,
-    "codigo": 32768
+    "codigo": 8192
   },
   "permissions": {
     "write": true,
