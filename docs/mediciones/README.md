@@ -12,3 +12,5 @@ Los resultados de la escalera de peldaños están en [H021](../historias/H021-em
 | 2026-12-04 | [Peldaño 8 con órdenes decididas por el motor y ADR 0041](2026-12-04-peldano-8-arquitectura.md) | 100 %, 93,8 % y 100 %; escenario cumplido en 2 de 3; 2 repeticiones sin necesitar corrección. |
 | 2026-12-04 | [Peldaño 8: 100 % en las 3 repeticiones](2026-12-04-peldano-8-final.md) | 100 %, 100 % y 100 %; escenario cumplido en 3 de 3. |
 | 2026-12-04 | [Escalera completa 1–8 con todas las mejoras](2026-12-04-escalera-1-8.md) | 24 de 24 ejecuciones al 100 %; el peldaño 8 cumple el escenario en 3 de 3. |
+| 2026-12-04 | [Modelos más pequeños: combinaciones D, C y B](2026-12-04-modelos-pequenos.md) | El planificador es lo primero que se rompe; el código de 1,5B basta para cálculos, no para ficheros ni CLI. |
+| 2026-12-05 | [Sonda de Qwen3 8B como modelo único](2026-12-05-sonda-qwen3-8b.md) | 31–33 t/s, 86 % en la GPU, sin razonamiento previo. |
