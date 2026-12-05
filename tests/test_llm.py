@@ -257,3 +257,13 @@ class ExploracionTest(unittest.TestCase):
         res = Engine(load_domain(make_domain([cell], "c")), llm=Cliente()).run()
         self.assertEqual(len(res.facts["c.candidatos"]), 2)
         self.assertEqual(Cliente.todos, [(0.0, 42), (0.5, 43)])
+
+
+class MetadatosNormalizadosTest(unittest.TestCase):
+    def test_field_names_and_enum_values_ignore_case_and_accents(self):
+        from braincontext.llm import parse_text_response
+
+        output = {"objetivo": {"enum": ["implementacion", "test"]}, "codigo": {"type": "code"}}
+        valor, errores = parse_text_response("**Objetivo**: Implementación\n```python\nx = 1\n```", output, "codigo")
+        self.assertEqual(errores, [])
+        self.assertEqual(valor["objetivo"], "implementacion")

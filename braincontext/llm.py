@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -345,16 +346,28 @@ def _valor(texto: str, schema: Mapping[str, Any]) -> Any:
     return texto
 
 
+def _plano(texto: str) -> str:
+    """Minúsculas y sin tildes: 'Implementación' → 'implementacion' (ADR 0041)."""
+    return unicodedata.normalize("NFKD", str(texto)).encode("ascii", "ignore").decode("ascii").strip().lower()
+
+
 def parse_text_response(raw: str, output: Mapping[str, dict[str, Any]], campo_codigo: str) -> tuple[dict[str, Any], list[str]]:
-    """Separa los metadatos ('campo: valor') del bloque de código. Devuelve (valor, errores)."""
+    """Separa los metadatos ('campo: valor') del bloque de código. Devuelve (valor, errores). ADR 0041: los nombres de
+    campo se reconocen sin distinguir mayúsculas ni tildes, y los valores de un enum se comparan normalizados."""
     m = _BLOQUE.search(raw)
     if not m:
         return {}, [f"$.{campo_codigo}: falta el bloque de código (```{output[campo_codigo].get('language', 'python')} ... ```)"]
     value: dict[str, Any] = {campo_codigo: m.group(2).strip("\n") + "\n"}
+    campos = {_plano(k): k for k in output if k != campo_codigo}
     for linea in raw[: m.start()].splitlines():
         lm = _LINEA_CAMPO.match(linea)
-        if lm and lm.group(1) in output and lm.group(1) != campo_codigo and lm.group(1) not in value:
-            value[lm.group(1)] = _valor(lm.group(2), output[lm.group(1)])
+        campo = campos.get(_plano(lm.group(1))) if lm else None
+        if campo and campo not in value:
+            v = _valor(lm.group(2), output[campo])
+            opciones = output[campo].get("enum")
+            if isinstance(opciones, list) and isinstance(v, str):
+                v = next((o for o in opciones if _plano(o) == _plano(v)), v)
+            value[campo] = v
     return value, []
 
 
