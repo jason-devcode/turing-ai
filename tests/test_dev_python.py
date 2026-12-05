@@ -1672,3 +1672,21 @@ class ObjetivoPorContenidoTest(unittest.TestCase):
         edicion = "<<<<<<< BUSCAR\n    self.assertEqual(f(), 2)\n=======\n    self.assertEqual(f(), 1)\n>>>>>>> REEMPLAZAR\n"
         self.assertEqual(tools._objetivo_por_contenido(info, edicion), "test")
 
+
+class NombresConTildesTest(unittest.TestCase):
+    def test_plan_names_written_with_accents_are_translated(self):
+        """ADR 0041, caso real del peldaño 8 (r2, r3): los tests llamaban a valor_almacén(...)."""
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_tilde_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def valor_almacen(inv):\n    return 0.0\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_m.py", "import unittest\n\nfrom pkg.m import valor_almacen\n\n\nclass TestM(unittest.TestCase):\n    pass\n")
+        codigo = "def test_valor_almacén_vacio(self):\n    self.assertEqual(valor_almacén([]), 0.0)\n"
+        res = _dev_tools().insertar_test(ctx, "tests/test_m.py", "TestM", "valor_almacen", codigo,
+                                         funciones=[{"nombre": "valor_almacen", "modulo": "m", "archivo": "pkg/m.py"}])
+        self.assertTrue(res["ok"], res)
+        self.assertIn("valor_almacen([])", ctx.read_text("tests/test_m.py"))
+

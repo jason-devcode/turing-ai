@@ -774,7 +774,10 @@ def normalizar_nombres(codigo: Any, nombres: Any) -> tuple[Any, list[str]]:
 
 def insertar_test(ctx: ToolContext, archivo: str, clase: str, funcion: str, codigo: Any, funciones: Any = None) -> dict[str, Any]:
     """Valida uno o varios métodos test_* que usan la función y los inserta en la clase de test."""
-    normalizaciones: list[str] = []  # ADR 0029: nombres sin definir (datos., tildes…) los detecta ruff (F821)
+    normalizaciones: list[str] = []  # ADR 0029: nombres sin definir (datos.…) los detecta ruff (F821)
+    # ADR 0041: el plan normalizó los nombres a ASCII; las referencias con tildes se traducen a ese nombre.
+    codigo, cambios_nombres = normalizar_nombres(codigo, [*_plan_por_nombre(funciones), funcion])
+    normalizaciones += cambios_nombres
     tree, text, err = _normalize_code(codigo)
     if err:
         return {"ok": False, "error": err}
@@ -1077,6 +1080,9 @@ def _check_function(
     Con el plan (ADR 0018): rechaza redefiniciones de funciones del sistema y añade los imports de las
     funciones del plan que llama y están en otro módulo.
     """
+    codigo, cambios_nombres = normalizar_nombres(codigo, [*(plan or {}), nombre])  # ADR 0041: nombres del plan con tildes
+    if notas is not None:
+        notas += cambios_nombres
     tree, text, err = _normalize_code(codigo)
     if err:
         return err, "", []
