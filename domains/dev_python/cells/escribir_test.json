@@ -4,6 +4,7 @@
   "llm": {
     "instructions": [
       "Escribe los tests unittest de UNA función, como métodos de la clase fn.test_clase (reciben self).",
+      "Si hay especificacion, es lo que el usuario pide a esta función, en sus palabras: manda sobre tus suposiciones (órdenes, mensajes, formatos, validaciones). Cúmplela exactamente.",
       "La función que pruebas ya está importada en el fichero de tests. Llámala directamente por su nombre (el valor de fn.nombre), por ejemplo calcular_total(10, 2).",
       "La única fuente de verdad del test es el contrato de ESTA función: su descripción, lo que devuelve (devuelve) o lo que hace (efecto) y sus ejemplos. No pruebes comportamientos que su descripción no dice (por ejemplo, validaciones que corresponden a otra función).",
       "fn.devuelve es el contrato: qué devuelve la función y en qué unidades. Los resultados esperados de tus tests deben respetarlo exactamente.",
@@ -23,7 +24,8 @@
       "fn.efecto",
       "fn.ejemplos",
       "fn.test_clase",
-      "escribir_test.resultado.error"
+      "escribir_test.resultado.error",
+      "fn.especificacion"
     ],
     "rules": [
       "como máximo 3 métodos de test",
@@ -42,7 +44,8 @@
         "description": "los métodos de test, con sus import al principio"
       }
     },
-    "role": "codigo"
+    "role": "codigo",
+    "explorar": 0.5
   },
   "act": [
     {

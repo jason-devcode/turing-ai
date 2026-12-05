@@ -1,0 +1,16 @@
+{
+  "id": "implementar_si_toca",
+  "description": "ADR 0036: las funciones que genera el motor (el despachador de una CLI) no se implementan con el modelo.",
+  "edges": {
+    "mode": "first",
+    "to": [
+      {
+        "when": "get('fn.generada', false)",
+        "next": "contar_impl"
+      },
+      {
+        "next": "implementar_funcion"
+      }
+    ]
+  }
+}

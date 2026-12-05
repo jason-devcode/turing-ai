@@ -10,7 +10,7 @@
     "mode": "first",
     "to": [
       {
-        "when": "get('plan.arquetipo') == 'cli' and fn.nombre == 'main'",
+        "when": "get('plan.arquetipo') == 'cli' and fn.modulo == 'cli'",
         "next": "tests_main_escenarios"
       },
       {

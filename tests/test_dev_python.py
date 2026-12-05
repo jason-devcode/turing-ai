@@ -16,12 +16,13 @@ PLAN = {
     "paquete": "calculos",
     "descripcion": "Operaciones de ejemplo",
     "arquetipo": "biblioteca",
+    "mensaje_orden_no_valida": "",
     "modulos": [{
         "nombre": "aritmetica",
         "proposito": "operaciones",
         "funciones": [
-            {"nombre": "doble", "tipo": "calculo", "efecto": "", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "formula": "x * 2", "ejemplos": ["doble(2) -> 4"]},
-            {"nombre": "sumar", "tipo": "calculo", "efecto": "", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "formula": "a + b", "ejemplos": ["sumar(1, 2) -> 3"]},
+            {"nombre": "doble", "tipo": "calculo", "efecto": "", "seccion": "", "firma": "doble(x: int) -> int", "descripcion": "Devuelve 2*x.", "devuelve": "el doble de x, en unidades", "formula": "x * 2", "ejemplos": ["doble(2) -> 4"]},
+            {"nombre": "sumar", "tipo": "calculo", "efecto": "", "seccion": "", "firma": "def sumar(a: int, b: int) -> int:", "descripcion": "Suma a y b.", "devuelve": "la suma de a y b, en unidades", "formula": "a + b", "ejemplos": ["sumar(1, 2) -> 3"]},
         ],
     }],
     "reglas_negocio": [{"id": "minimo_positivo", "descripcion": "El valor debe ser positivo."}],
@@ -129,7 +130,7 @@ class DevPythonFlowTest(unittest.TestCase):
         generated = Engine(load_domain(project / "brain")).run()
         self.assertEqual(generated.errors, [])
         self.assertIn("1 de 1 reglas se cumplen", generated.report())
-        self.assertEqual(llm.calls, ["plan", "test", "test", "impl", "impl", "regla"])  # ADR 0023; sin escenarios en una biblioteca (ADR 0034)
+        self.assertEqual(llm.calls, ["plan", "test", "test"] + ["impl"] * 6 + ["regla"])  # ADR 0023/0038: 3 candidatas por función; sin escenarios en una biblioteca (ADR 0034)
         self.assertIn("Tests: 2/2 pasan", result.conclusions[-1].text)
 
     def test_plan_errors_are_fed_back(self):
@@ -157,8 +158,8 @@ class DevPythonFlowTest(unittest.TestCase):
     def test_ineffective_fix_is_fed_back(self):
         llm = FakeDevLLM(ineffective_first_fix=True)
         _, result = self.run_flow(llm)
-        self.assertEqual(llm.calls.count("reparar"), 2)
-        self.assertIn("no arregló tests.test_aritmetica.TestAritmetica.test_doble", llm.repair_inputs[1]["correccion.descartados"][0])
+        self.assertEqual(llm.calls.count("reparar"), 4)  # 2 vueltas × 2 candidatas (ADR 0038)
+        self.assertIn("no arregló tests.test_aritmetica.TestAritmetica.test_doble", llm.repair_inputs[2]["correccion.descartados"][0])  # 2.ª vuelta (2 candidatas por vuelta)
         self.assertTrue(result.facts["pruebas.ok"])
 
     def test_failures_are_rotated(self):
@@ -209,7 +210,7 @@ class RolesAndNormalizationTest(unittest.TestCase):
         )
         self.assertTrue(result.facts["pruebas.ok"])
         self.assertEqual(lenguaje.calls, ["plan", "regla"])
-        self.assertEqual(codigo.calls, ["test", "test", "impl", "impl"])
+        self.assertEqual(codigo.calls, ["test", "test"] + ["impl"] * 6)  # ADR 0038: 3 candidatas por función
         models = {e["cell"]: e["model"] for e in result.trace if e["kind"] == "llm"}
         self.assertEqual(models["planificar"], "general")
         self.assertEqual(models["implementar"], "coder")
@@ -906,7 +907,7 @@ class H021Level3Test(unittest.TestCase):
         self.assertEqual(self.tools.objetivo_obligado(None, [impl, impl], "otro.test"), "cualquiera")
         res = self.tools.aplicar_correccion(self.ctx, {"ok": True, "test": t}, "implementacion", "def total(p, n):\n    return 0\n", obligado="test")
         self.assertFalse(res["ok"])
-        self.assertIn("ahora el objetivo debe ser 'test'", res["error"])
+        self.assertIn("ahora debe ser 'test'", res["error"])
 
 
 class NormalizarNombresAsciiTest(unittest.TestCase):
@@ -939,8 +940,8 @@ class ReimplementarTest(unittest.TestCase):
         project = Path(tempfile.mkdtemp(prefix="bc_reimpl_")) / "proyecto"
         domain = load_domain(REPO / "domains" / "dev_python", project_root=project)
         result = Engine(domain, llm=llm).run({"contexto.texto": "Un sistema de cálculos sencillos con reglas de negocio."})
-        self.assertEqual(llm.calls.count("reparar"), 2)
-        self.assertEqual(llm.calls.count("reimplementar"), 1)
+        self.assertEqual(llm.calls.count("reparar"), 4)  # 2 vueltas × 2 candidatas (ADR 0038)
+        self.assertEqual(llm.calls.count("reimplementar"), 2)  # 1 reimplementación × 2 candidatas (ADR 0038)
         datos = llm.reimpl_inputs[0]
         self.assertIn("raise NotImplementedError", datos["reimplementar.stub"])  # ve el stub, no el código anterior
         self.assertNotIn("x * 4", json.dumps(datos))
@@ -1339,7 +1340,7 @@ class EscenariosTest(unittest.TestCase):
         from braincontext import Engine
 
         domain = load_domain(REPO / "domains" / "dev_python", project_root=Path(tempfile.mkdtemp(prefix="bc_main_")))
-        res = Engine(domain, llm=None).run({"fn": {"nombre": "main"}, "plan": {"arquetipo": "cli"}, "tests.escritos": 0}, entry="test_funcion")
+        res = Engine(domain, llm=None).run({"fn": {"nombre": "main", "modulo": "cli"}, "plan": {"arquetipo": "cli"}, "tests.escritos": 0}, entry="test_funcion")
         self.assertEqual(res.facts["tests.escritos"], 1)  # cuenta como probada por los escenarios, sin llamar al modelo
         self.assertIn("tests_main_escenarios", [e["cell"] for e in res.trace if e.get("kind") == "fire"])
 
@@ -1429,3 +1430,187 @@ class ImportsYAceptacionTest(unittest.TestCase):
             "    def test_escenario_1(self):\n        self.assertEqual(main(['valor']), 0)\n"))
         info = _dev_tools().contexto_funcion(ctx, self.PLAN[2], self.PLAN)
         self.assertTrue(any("main(['valor'])" in t for t in info["tests"]), info["tests"])
+
+
+class EdicionesTest(unittest.TestCase):
+    """ADR 0035: las correcciones son ediciones BUSCAR/REEMPLAZAR; el objetivo lo decide el motor cuando lo sabe."""
+
+    FUNCION = ("def main(argv):\n    if argv[0] == 'alta':\n        if existe:\n"
+               "            print(f'Error: el código {argv[1]} ya existe')\n            return 1\n    return 0\n")
+
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def _edicion(self, buscar, reemplazar):
+        return f"<<<<<<< BUSCAR\n{buscar}\n=======\n{reemplazar}\n>>>>>>> REEMPLAZAR\n"
+
+    def test_exact_and_reindented_edits(self):
+        exacta = self._edicion("            print(f'Error: el código {argv[1]} ya existe')", "            print(f'Error: no se pudo dar de alta {argv[1]}')")
+        nuevo, err = self.tools.aplicar_ediciones(self.FUNCION, exacta)
+        self.assertIsNone(err)
+        self.assertIn("print(f'Error: no se pudo dar de alta {argv[1]}')", nuevo)
+        sin_sangria = self._edicion("print(f'Error: el código {argv[1]} ya existe')\nreturn 1", "print('X')\nreturn 1")
+        nuevo, err = self.tools.aplicar_ediciones(self.FUNCION, sin_sangria)
+        self.assertIsNone(err)
+        self.assertIn("            print('X')\n            return 1", nuevo)  # se re-sangra como el original
+
+    def test_missing_or_ambiguous_search_is_a_precise_error(self):
+        _, err = self.tools.aplicar_ediciones(self.FUNCION, self._edicion("print('no existe')", "x"))
+        self.assertIn("no aparece en el bloque", err)
+        _, err = self.tools.aplicar_ediciones("if x:\n    a = 1\nelse:\n    a = 1\n", self._edicion("    a = 1", "    a = 2"))
+        self.assertIn("aparece 2 veces (línea 2, después de `if x:`; línea 4, después de `else:`)", err)
+        _, err = self.tools.aplicar_ediciones(self.FUNCION, "print('sin marcas')")
+        self.assertIn("no hay ninguna edición completa", err)
+
+    def test_protected_test_forces_implementation_from_the_first_attempt(self):
+        t = "tests.test_escenarios.TestEscenarios.test_escenario_1"
+        self.assertEqual(self.tools.objetivo_obligado(None, [], t), "implementacion")
+
+    def test_edit_goes_to_the_forced_target_even_if_the_model_says_test(self):
+        from braincontext.codetools import read_block, write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_edit_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/cli.py", self.FUNCION.replace("if existe:", "if True:"))
+        bloque = read_block(ctx, "pkg/cli.py", "main")
+        info = {"ok": True, "test": "tests.test_escenarios.TestEscenarios.test_escenario_1", "impl_archivo": "pkg/cli.py",
+                "impl_bloque": "main", "impl_codigo": bloque["content"], "impl_hash": bloque["hash"]}
+        edicion = self._edicion("            print(f'Error: el código {argv[1]} ya existe')", "            print(f'Error: no se pudo dar de alta {argv[1]}')")
+        res = self.tools.aplicar_correccion(ctx, info, "test", edicion, funciones=[], obligado="implementacion")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("no se pudo dar de alta", ctx.read_text("pkg/cli.py"))
+        self.assertTrue(any("fijado por el motor" in n for n in res["normalizaciones"]))
+
+
+class SeccionDelContextoTest(unittest.TestCase):
+    """ADR 0040: cada función recibe la parte del contexto del usuario que la describe."""
+
+    CONTEXTO = ("# Tienda\n\nIntro.\n\n## Módulo `cli`\n\n### La función `main(argv)`\n\n- `valor`: escribe `Valor: 1.00 €`.\n"
+                "- Cualquier otra orden: escribe `Orden no válida`.\n\n## Un día normal\n\n1. Escribe `valor`.\n")
+
+    def test_sections_and_their_text(self):
+        tools = _dev_tools()
+        self.assertEqual(tools.secciones_contexto(None, self.CONTEXTO)["titulos"],
+                         ["Tienda", "Módulo `cli`", "La función `main(argv)`", "Un día normal"])
+        texto = tools.seccion_del_contexto(self.CONTEXTO, "Módulo `cli`")
+        self.assertIn("Orden no válida", texto)  # incluye sus subsecciones
+        self.assertNotIn("Un día normal", texto)  # y se corta en la siguiente sección del mismo nivel
+
+    def test_plan_stores_the_specification_of_each_function(self):
+        res = _dev_tools().validar_plan(None, paquete="tienda", contexto=self.CONTEXTO, modulos=[{"nombre": "inventario", "funciones": [
+            {"nombre": "valor", "tipo": "calculo", "firma": "valor(inv: list) -> float", "descripcion": "x",
+             "devuelve": "valor en euros", "ejemplos": [], "seccion": "La función `main(argv)`"}]}])
+        self.assertTrue(res["ok"], res["errores"])
+        self.assertIn("Orden no válida", res["funciones"][0]["especificacion"])
+
+
+class DespachadorCliTest(unittest.TestCase):
+    """ADR 0036: en una CLI, main la genera el motor y el modelo implementa una función por orden."""
+
+    CONTEXTO = "Órdenes: `alta` y `valor`. Cualquier otra orden: escribe `Orden no válida` y devuelve 1."
+
+    def _plan(self):
+        return _dev_tools().validar_plan(None, paquete="tienda", arquetipo="cli", contexto=self.CONTEXTO, mensaje_orden_no_valida="Orden no válida",
+                                         modulos=[{"nombre": "cli", "funciones": [
+                                             {"nombre": "orden_alta", "firma": "orden_alta(a, b)", "descripcion": "Da de alta", "devuelve": "código", "efecto": "guarda"},
+                                             {"nombre": "orden_valor", "firma": "orden_valor()", "descripcion": "Escribe el valor", "devuelve": "código", "efecto": "escribe"}]}])
+
+    def test_plan_has_command_functions_and_a_generated_main(self):
+        res = self._plan()
+        self.assertTrue(res["ok"], res["errores"])
+        por_nombre = {f["nombre"]: f for f in res["funciones"]}
+        self.assertEqual(por_nombre["orden_alta"]["firma"], "orden_alta(args: list[str]) -> int")
+        self.assertTrue(por_nombre["main"]["generada"])
+        self.assertEqual(res["mensaje_orden_no_valida"], "Orden no válida")
+
+    def test_generated_dispatcher_delegates_and_rejects_unknown_commands(self):
+        import subprocess
+        import sys
+
+        from braincontext.tools import ToolContext
+
+        raiz = Path(tempfile.mkdtemp(prefix="bc_desp_"))
+        ctx = ToolContext(raiz)
+        tools = _dev_tools()
+        res = tools.crear_estructura(ctx, self._plan())
+        self.assertTrue(res["ok"], res)
+        cli = ctx.read_text("tienda/cli.py")
+        cli = cli.replace("def orden_valor(args: list[str]) -> int:", "def orden_valor(args: list[str]) -> int:\n    print('valor', args)\n    return 0\n\ndef _x():")
+        ctx.safe_path("tienda/cli.py").write_text(cli, encoding="utf-8")
+        prog = "import sys; from tienda.cli import main; c = main(sys.argv[1:]); print('codigo', c)"
+        ok = subprocess.run([sys.executable, "-c", prog, "valor", "x"], cwd=raiz, capture_output=True, text=True)
+        self.assertIn("valor ['x']", ok.stdout)
+        self.assertIn("codigo 0", ok.stdout)
+        mal = subprocess.run([sys.executable, "-c", prog, "vender", "A1"], cwd=raiz, capture_output=True, text=True)
+        self.assertIn("Orden no válida", mal.stdout)
+        self.assertIn("codigo 1", mal.stdout)
+
+    def test_failures_in_the_dispatcher_go_to_the_command_function(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_desp2_")))
+        tools = _dev_tools()
+        plan = self._plan()
+        tools.crear_estructura(ctx, plan)
+        write_file(ctx, "tests/test_escenarios.py", "import unittest\n\nfrom tienda.cli import main\n\n\nclass TestEscenarios(unittest.TestCase):\n"
+                   "    def test_escenario_1(self):\n        self.assertEqual(main(['valor']), 0)\n", overwrite=True)
+        fallo = {"test": "tests.test_escenarios.TestEscenarios.test_escenario_1", "mensaje": "AssertionError: [orden_valor] valor: …",
+                 "test_archivo": "tests/test_escenarios.py", "test_bloque": "TestEscenarios.test_escenario_1", "traza": []}
+        info = tools.contexto_fallo(ctx, fallo, plan["funciones"])
+        self.assertEqual(info["impl_bloque"], "orden_valor")
+
+
+class PoliticaIteracionTest(unittest.TestCase):
+    """ADR 0037: primero lo protegido, presupuesto por test y cuarentena."""
+
+    ESC = "tests.test_escenarios.TestEscenarios.test_escenario_1"
+    LLM = "tests.test_almacen.TestAlmacen.test_cargar"
+
+    def setUp(self):
+        self.tools = _dev_tools()
+
+    def test_attempts_are_counted_and_repeated_rejections_count_double(self):
+        i = self.tools.registrar_intento(None, {}, {"ok": False, "error": "no compila", "test": self.LLM, "vuelta": 1})
+        i = self.tools.registrar_intento(None, i, {"ok": False, "error": "no compila", "test": self.LLM, "vuelta": 1})  # misma vuelta: no
+        self.assertEqual(i[self.LLM], 1)
+        i = self.tools.registrar_intento(None, i, {"ok": False, "error": "no compila", "test": self.LLM, "vuelta": 2})  # mismo motivo: doble
+        self.assertEqual(i[self.LLM], 3)
+
+    def test_protected_first_and_quarantine_for_model_tests(self):
+        pruebas = {"fallos": [{"test": self.LLM, "mensaje": "x"}, {"test": self.ESC, "mensaje": "y"}]}
+        self.assertEqual(self.tools.elegir_fallo(None, pruebas, [], [])["test"], self.ESC)  # el escenario va primero
+        solo_llm = {"fallos": [{"test": self.LLM, "mensaje": "x"}]}
+        self.assertEqual(self.tools.tests_en_cuarentena(None, solo_llm, {self.LLM: 5}), [self.LLM])
+        self.assertIsNone(self.tools.elegir_fallo(None, solo_llm, [], [], {self.LLM: 5}))
+        self.assertEqual(self.tools.tests_en_cuarentena(None, {"fallos": [{"test": self.ESC}]}, {self.ESC: 9}), [])  # nunca lo protegido
+
+
+class CandidatosTest(unittest.TestCase):
+    def test_tests_choose_the_best_implementation(self):
+        from braincontext.codetools import write_file
+        from braincontext.tools import ToolContext
+
+        ctx = ToolContext(Path(tempfile.mkdtemp(prefix="bc_cand_")))
+        write_file(ctx, "pkg/__init__.py", "")
+        write_file(ctx, "pkg/m.py", "def doble(x: int) -> int:\n    raise NotImplementedError\n")
+        write_file(ctx, "tests/__init__.py", "")
+        write_file(ctx, "tests/test_m.py", "import unittest\n\nfrom pkg.m import doble\n\n\nclass TestM(unittest.TestCase):\n"
+                   "    def test_doble(self):\n        self.assertEqual(doble(2), 4)\n")
+        candidatos = [{"codigo": "def doble(x: int) -> int:\n    return x + 1\n"}, {"codigo": "def doble(x: int) -> int:\n    return x * 2\n"}]
+        res = _dev_tools().implementar_mejor(ctx, "pkg/m.py", "doble", candidatos=candidatos, funciones=[])
+        self.assertTrue(res["ok"], res)
+        self.assertEqual((res["elegido"], res["tests_en_verde"]), (2, 1))
+        self.assertIn("return x * 2", ctx.read_text("pkg/m.py"))
+
+
+class TamanoFuncionTest(unittest.TestCase):
+    def test_long_functions_are_rejected(self):
+        tools = _dev_tools()
+        larga = "def f(x):\n    \"\"\"Doc.\"\"\"\n" + "".join(f"    x = x + {i}\n" for i in range(45)) + "    return x\n"
+        err, _, _ = tools._check_function(larga, "f", ["x"])
+        self.assertIn("46 líneas de código (máximo 40)", err)
+        corta = "def f(x):\n    \"\"\"Doc.\"\"\"\n    return x\n"
+        self.assertIsNone(tools._check_function(corta, "f", ["x"])[0])
+

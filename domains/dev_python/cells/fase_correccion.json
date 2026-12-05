@@ -5,11 +5,13 @@
     "pruebas_previas": "null",
     "cambio": "null",
     "correccion.descartados": "[]",
-    "correccion.historial": "[]"
+    "correccion.historial": "[]",
+    "correccion.intentos": "{}",
+    "correccion.cuarentena": "[]"
   },
   "loop": {
     "body": "corregir",
-    "until": "get('pruebas.ok', false)",
+    "until": "get('pruebas.ok', false) or (get('fase_correccion.iter', 0) > 0 and get('fallo') == null and has('pruebas'))",
     "max_iter": 8,
     "progress": "str(get('pruebas.firma')) + '#' + str(get('fallo.grupos_sin_intentar')) + '#' + str(get('corregir.obligado'))",
     "patience": 3

@@ -23,6 +23,7 @@
     "role": "codigo",
     "instructions": [
       "Implementa desde cero UNA función Python a partir de su especificación (reimplementar.stub): firma, descripción, contrato 'Devuelve' y ejemplos.",
+      "Si hay especificacion, es lo que el usuario pide a esta función, en sus palabras: manda sobre tus suposiciones (órdenes, mensajes, formatos, validaciones). Cúmplela exactamente.",
       "Las versiones anteriores de esta función fallaban el test de reimplementar.ctx.test_codigo (error en reimplementar.ctx.mensaje, línea reimplementar.ctx.linea_que_falla). No intentes parchear: lee de nuevo la descripción y aplica la fórmula exactamente como la describe, paso a paso.",
       "reimplementar.ctx.catalogo lista las demás funciones del sistema: llámalas por su nombre en lugar de reescribirlas; el import se añade solo.",
       "plan.reglas son las reglas de negocio: respétalas."
@@ -33,7 +34,8 @@
       "reimplementar.ctx.mensaje",
       "reimplementar.ctx.linea_que_falla",
       "reimplementar.ctx.catalogo",
-      "plan.reglas"
+      "plan.reglas",
+      "reimplementar.ctx.especificacion"
     ],
     "rules": [
       "devuelve solo la función completa con la misma firma y parámetros",
@@ -47,7 +49,9 @@
         "language": "python",
         "description": "la función completa, con sus import al principio si los necesita"
       }
-    }
+    },
+    "candidatos": 2,
+    "explorar": 0.6
   },
   "writes": {
     "pruebas_previas": "pruebas",
@@ -55,13 +59,15 @@
   },
   "act": [
     {
-      "tool": "aplicar_correccion",
+      "tool": "aplicar_mejor_correccion",
       "args": {
         "info": "{reimplementar.ctx}",
-        "objetivo": "implementacion",
-        "codigo": "{reimplementar.codigo}",
+        "candidatos": "{reimplementar.candidatos}",
         "funciones": "{plan.funciones}",
-        "etiqueta": "reimplementacion"
+        "objetivo": "implementacion",
+        "etiqueta": "reimplementacion",
+        "vuelta": "{fase_correccion.iter}",
+        "antes": "{pruebas}"
       },
       "as": "cambio"
     }

@@ -15,11 +15,28 @@
       "as": "comparacion"
     },
     {
+      "tool": "registrar_intento",
+      "args": {
+        "intentos": "{correccion.intentos}",
+        "cambio": "{cambio}"
+      },
+      "as": "correccion.intentos"
+    },
+    {
+      "tool": "tests_en_cuarentena",
+      "args": {
+        "pruebas": "{pruebas}",
+        "intentos": "{correccion.intentos}"
+      },
+      "as": "correccion.cuarentena"
+    },
+    {
       "tool": "elegir_fallo",
       "args": {
         "pruebas": "{pruebas}",
         "historial": "{correccion.historial}",
-        "funciones": "{plan.funciones}"
+        "funciones": "{plan.funciones}",
+        "intentos": "{correccion.intentos}"
       },
       "as": "fallo"
     }
@@ -34,7 +51,7 @@
       "expr": "get('cambio.ok', false) and get('cambio.test') in get('comparacion.still_failing', [])"
     }
   ],
-  "conclusion": "Vuelta {fase_correccion.iter}: {pruebas.pasan}/{pruebas.total} tests pasan{(' (regresión en ' + str(comparacion.broken) + ')') if corregir.regresion else ''}.",
+  "conclusion": "Vuelta {fase_correccion.iter}: {pruebas.pasan}/{pruebas.total} tests pasan{(' (regresión en ' + str(comparacion.broken) + ')') if corregir.regresion else ''}{(' ; en cuarentena: ' + str(correccion.cuarentena)) if len(get('correccion.cuarentena', [])) > 0 else ''}.",
   "edges": {
     "mode": "first",
     "to": [

@@ -14,6 +14,7 @@
   "llm": {
     "instructions": [
       "Implementa UNA función Python a partir de su stub (implementar.ctx.stub): firma, descripción y ejemplos.",
+      "Si hay especificacion, es lo que el usuario pide a esta función, en sus palabras: manda sobre tus suposiciones (órdenes, mensajes, formatos, validaciones). Cúmplela exactamente.",
       "Los tests que debe pasar están en implementar.ctx.tests. Hazlos pasar sin cambiar la firma.",
       "implementar.ctx.otras_funciones son las firmas de otras funciones del mismo módulo; puedes llamarlas.",
       "implementar.ctx.catalogo lista las demás funciones del sistema (import, firma y qué devuelve). Si necesitas una, llámala por su nombre: el import se añade solo. Nunca la reescribas dentro de tu función.",
@@ -26,7 +27,8 @@
       "implementar.ctx.otras_funciones",
       "implementar.ctx.catalogo",
       "plan.reglas",
-      "implementar.resultado.error"
+      "implementar.resultado.error",
+      "implementar.ctx.especificacion"
     ],
     "rules": [
       "devuelve solo la función completa (def con la misma firma y parámetros), sin tests ni otras funciones",
@@ -42,17 +44,19 @@
         "description": "la función completa, con sus import al principio si los necesita"
       }
     },
-    "role": "codigo"
+    "role": "codigo",
+    "candidatos": 3,
+    "explorar": 0.6
   },
   "act": [
     {
-      "tool": "implementar_funcion",
+      "tool": "implementar_mejor",
       "args": {
         "archivo": "{fn.archivo}",
         "funcion": "{fn.nombre}",
-        "codigo": "{implementar.codigo}",
         "expected_hash": "{get('implementar.ctx.hash')}",
-        "funciones": "{plan.funciones}"
+        "funciones": "{plan.funciones}",
+        "candidatos": "{implementar.candidatos}"
       },
       "as": "implementar.resultado"
     }

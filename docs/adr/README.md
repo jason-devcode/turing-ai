@@ -46,3 +46,9 @@ Cada ADR registra **una** decisión de arquitectura: el contexto, la decisión t
 | [0032](0032-formulas-verificadas-contra-ejemplos.md) | Las fórmulas del plan se verifican contra sus ejemplos (los ejemplos mandan) | Aceptado |
 | [0033](0033-escenarios-del-usuario-como-aceptacion.md) | Los escenarios de uso del contexto son tests de aceptación protegidos | Aceptado |
 | [0034](0034-arquetipo-cli.md) | Arquetipo de aplicación CLI: la interfaz la fija el motor | Aceptado |
+| [0035](0035-correcciones-como-ediciones.md) | Las correcciones son ediciones BUSCAR/REEMPLAZAR, y el objetivo lo decide el motor cuando lo sabe | Aceptado |
+| [0036](0036-cli-con-despachador-y-una-funcion-por-orden.md) | En una CLI, el motor genera el despachador y el modelo implementa una función por orden | Aceptado |
+| [0037](0037-politica-de-iteracion.md) | Política de iteración: primero lo protegido, presupuesto por test y cuarentena | Aceptado |
+| [0038](0038-candidatos-y-exploracion.md) | Varios candidatos elegidos por los tests, y exploración en los reintentos | Aceptado |
+| [0039](0039-funciones-pequenas-y-modelos-cargados.md) | Funciones pequeñas y modelos cargados en memoria | Aceptado |
+| [0040](0040-seccion-del-contexto-por-funcion.md) | Cada función recibe la parte del contexto del usuario que la describe | Aceptado |

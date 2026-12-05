@@ -17,7 +17,7 @@ import unicodedata
 from typing import Any
 
 from braincontext.blocks import find_block, parse_blocks, strip_code_fences
-from braincontext.codetools import ensure_imports, insert_block, read_block, replace_block, write_file
+from braincontext.codetools import ensure_imports, insert_block, read_block, replace_block, run_tests, write_file
 from braincontext.expr import ExprError, MissingFact, compile_expr, evaluate, referenced_facts
 from braincontext.tools import ToolContext, ToolError, ToolRegistry
 
@@ -318,6 +318,35 @@ def _coincide(obtenido: Any, esperado: Any) -> bool:
     return obtenido == esperado
 
 
+_TITULO = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+
+
+def _secciones(texto: str) -> list[tuple[int, str, int, int]]:
+    """(nivel, título, línea de inicio, línea de fin) de cada sección de un texto Markdown; la sección llega hasta el
+    siguiente título de su mismo nivel o superior (incluye sus subsecciones)."""
+    lineas = str(texto or "").splitlines()
+    titulos = [(i, len(m.group(1)), m.group(2).strip()) for i, l in enumerate(lineas) if (m := _TITULO.match(l))]
+    out = []
+    for k, (i, nivel, titulo) in enumerate(titulos):
+        fin = next((j for j, n, _ in titulos[k + 1:] if n <= nivel), len(lineas))
+        out.append((nivel, titulo, i, fin))
+    return out
+
+
+def secciones_contexto(ctx: ToolContext, texto: Any) -> dict[str, Any]:
+    """ADR 0040: títulos de las secciones del contexto del usuario (para elegir con enum_from la de cada función)."""
+    return {"titulos": list(dict.fromkeys(t for _, t, _, _ in _secciones(str(texto or ""))))}
+
+
+def seccion_del_contexto(texto: Any, titulo: Any) -> str:
+    """ADR 0040: el texto de la sección con ese título (con sus subsecciones), o '' si no existe."""
+    lineas = str(texto or "").splitlines()
+    for _, t, inicio, fin in _secciones(str(texto or "")):
+        if t == str(titulo or "").strip():
+            return "\n".join(lineas[inicio:fin]).strip()
+    return ""
+
+
 TIPOS_FUNCION = ("calculo", "entrada_salida")
 
 
@@ -341,6 +370,9 @@ def _tipo_funcion(tipo: Any, efecto: str) -> str:
 
 ARQUETIPOS = ("biblioteca", "cli")
 FIRMA_MAIN = "main(argv: list[str]) -> int"
+CONTRATO_ARGS = ("args son las palabras que siguen a la orden (por ejemplo, para 'alta A1 Mesa 50 3', args es "
+                 "['A1', 'Mesa', '50', '3']).")
+MENSAJE_ORDEN_NO_VALIDA = "Orden no válida"
 CONTRATO_ARGV = ("argv son las palabras de la orden SIN el nombre del programa: argv[0] es la orden "
                  "(por ejemplo, para 'alta A1 Mesa 50 3', argv es ['alta', 'A1', 'Mesa', '50', '3']).")
 
@@ -372,30 +404,57 @@ def _aplicar_arquetipo_cli(modulos: Any, normalizaciones: list[str]) -> tuple[An
         modulos = [*modulos, cli]
         normalizaciones.append("arquetipo cli: se añade el módulo cli")
     fns = [f for f in (cli.get("funciones") or []) if isinstance(f, dict)]
+    ordenes = [f for f in fns if (normalize_ident(f.get("nombre")) or "").startswith("orden_")]
     main = next((f for f in fns if normalize_ident(f.get("nombre")) == "main"), None)
     anadida = False
-    if main is None and len(fns) == 1:
+    if main is None and len(fns) == 1 and not ordenes:
         main = fns[0]
         normalizaciones.append(f"arquetipo cli: {main.get('nombre')} → main (la interfaz la fija el arquetipo)")
     if main is None:
         main = {"descripcion": "Interpreta la orden recibida en argv, opera sobre los datos y escribe el resultado por la salida estándar."}
-        fns.append(main)
         anadida = True
         normalizaciones.append("arquetipo cli: se añade cli.main")
-    descripcion = str(main.get("descripcion") or "").strip()
-    if CONTRATO_ARGV not in descripcion:
-        descripcion = f"{descripcion} {CONTRATO_ARGV}".strip()
-    main.update(nombre="main", firma=FIRMA_MAIN, tipo="entrada_salida", formula="", descripcion=descripcion,
+    fns = [f for f in fns if f is not main] + [main]  # main al final del módulo: usa las funciones de las órdenes
+    if ordenes:  # ADR 0036: una función por orden; main es el despachador que genera el motor
+        for f in ordenes:
+            palabra = normalize_ident(f.get("nombre"))[len("orden_"):]
+            f.update(nombre=f"orden_{palabra}", firma=f"orden_{palabra}(args: list[str]) -> int", tipo="entrada_salida", formula="",
+                     devuelve="código de salida: 0 si la orden va bien y 1 si hay un error")
+            if CONTRATO_ARGS not in str(f.get("descripcion") or ""):
+                f["descripcion"] = f"{str(f.get('descripcion') or '').strip()} {CONTRATO_ARGS}".strip()
+            if len(_efecto_real(str(f.get("efecto") or ""))) < 10:  # el arquetipo conoce el efecto de una orden
+                f["efecto"] = "carga y guarda los datos que use y escribe los mensajes por la salida estándar"
+        main.update(generada=True, descripcion="Despacha la orden de argv a su función orden_<palabra> (la genera el motor, ADR 0036).",
+                    efecto="llama a la función de la orden; si la orden no existe, escribe el mensaje de orden no válida")
+        normalizaciones.append(f"arquetipo cli: main es el despachador de {[f['nombre'] for f in ordenes]} (generado por el motor)")
+    else:
+        descripcion = str(main.get("descripcion") or "").strip()
+        if CONTRATO_ARGV not in descripcion:
+            descripcion = f"{descripcion} {CONTRATO_ARGV}".strip()
+        main["descripcion"] = descripcion
+        if not _efecto_real(str(main.get("efecto") or "")):
+            main["efecto"] = "lee la orden de argv, carga y guarda los datos que use y escribe los mensajes por la salida estándar"
+    main.update(nombre="main", firma=FIRMA_MAIN, tipo="entrada_salida", formula="",
                 devuelve="código de salida: 0 si la orden va bien y 1 si hay un error")
-    if not _efecto_real(str(main.get("efecto") or "")):
-        main["efecto"] = "lee la orden de argv, carga y guarda los datos que use y escribe los mensajes por la salida estándar"
     cli["funciones"] = fns
     return modulos, anadida
 
 
+def _despachador(ordenes: list[str], mensaje: str) -> str:
+    """ADR 0036: main generada por el motor a partir de las funciones de las órdenes."""
+    tabla = ", ".join(f"{n[len('orden_'):]!r}: {n}" for n in ordenes)
+    return (f'def {FIRMA_MAIN}:\n'
+            f'    """Despacha la orden de argv a su función (generada por el motor, ADR 0036)."""\n'
+            f'    ordenes = {{{tabla}}}\n'
+            f'    if not argv or argv[0] not in ordenes:\n'
+            f'        print({mensaje!r})\n'
+            f'        return 1\n'
+            f'    return ordenes[argv[0]](argv[1:])\n')
+
+
 def validar_plan(
     ctx: ToolContext, paquete: Any, modulos: Any, reglas: Any = None, descripcion: Any = "", max_funciones: Any = None,
-    arquetipo: Any = None,
+    arquetipo: Any = None, contexto: Any = None, mensaje_orden_no_valida: Any = None,
 ) -> dict[str, Any]:
     """Valida el plan del LLM. Normaliza lo mecánico (ADR 0014) y devuelve errores concretos del resto."""
     errores: list[str] = []
@@ -515,6 +574,9 @@ def validar_plan(
                 "efecto": efecto,
                 "formula": formula,
                 "ejemplos": [str(x) for x in (fn.get("ejemplos") or []) if isinstance(x, (str, int, float))][:3],  # ADR 0023: orientativos
+                "generada": bool(fn.get("generada")),  # ADR 0036: la escribe el motor, no el modelo
+                "seccion": str(fn.get("seccion") or ""),  # ADR 0040: la parte del contexto que la describe
+                "especificacion": seccion_del_contexto(contexto, fn.get("seccion")) if contexto else "",
                 "casos": [],
                 "archivo": f"{paquete}/{nombre_mod}.py",
                 "test_archivo": f"tests/test_{nombre_mod}.py",
@@ -564,6 +626,10 @@ def validar_plan(
         "normalizaciones": normalizaciones,
         "paquete": paquete if ok else None,
         "arquetipo": arquetipo,
+        # ADR 0036: el texto de orden no válida del contexto (anclado: debe aparecer en él)
+        "mensaje_orden_no_valida": (str(mensaje_orden_no_valida).strip().strip("`")
+                                    if mensaje_orden_no_valida and str(mensaje_orden_no_valida).strip().strip("`") in str(contexto or "")
+                                    else MENSAJE_ORDEN_NO_VALIDA),
         "descripcion": str(descripcion or ""),
         "modulos": sorted(vistos_mod) if ok else [],
         "funciones": funciones if ok else [],
@@ -608,8 +674,11 @@ def crear_estructura(ctx: ToolContext, plan: Any, contexto: str = "") -> dict[st
         by_mod: dict[str, list[dict[str, Any]]] = {}
         for fn in plan["funciones"]:
             by_mod.setdefault(fn["modulo"], []).append(fn)
+        ordenes = [fn["nombre"] for fn in plan["funciones"] if fn["nombre"].startswith("orden_") and fn["modulo"] == "cli"]
+        mensaje = plan.get("mensaje_orden_no_valida") or MENSAJE_ORDEN_NO_VALIDA
         for mod, fns in by_mod.items():
-            write(f"{paquete}/{mod}.py", f'"""Módulo {mod}."""\n\n\n' + "\n\n".join(_stub(fn) for fn in fns))
+            write(f"{paquete}/{mod}.py", f'"""Módulo {mod}."""\n\n\n' + "\n\n".join(
+                _despachador(ordenes, mensaje) if fn.get("generada") else _stub(fn) for fn in fns))
         if not ctx.safe_path("tests/__init__.py").exists():
             write("tests/__init__.py", "")
         for mod, fns in by_mod.items():
@@ -923,11 +992,13 @@ def contexto_funcion(ctx: ToolContext, fn: Any, funciones: Any = None) -> dict[s
     # ADR 0033: los tests de aceptación (escenarios del usuario) que ejercitan la función también guían su implementación:
     # contienen la especificación exacta de la interfaz (órdenes y mensajes) copiada del contexto.
     if ctx.safe_path(ARCHIVO_ESCENARIOS).is_file():
+        if fn["nombre"].startswith("orden_"):  # ADR 0036: la función de una orden ve los escenarios que la ejecutan
+            pattern = re.compile(rf"\[{re.escape(fn['nombre'])}\]")
         tests += [b.content for b in parse_blocks(ctx.read_text(ARCHIVO_ESCENARIOS), ARCHIVO_ESCENARIOS)
                   if b.kind == "method" and b.path.split(".")[-1].startswith("test_escenario_") and pattern.search(b.content)]
     otras = [b.signature for b in parse_blocks(ctx.read_text(fn["archivo"]), fn["archivo"]) if b.kind == "function" and b.path != fn["nombre"]]
     return {"ok": True, "stub": stub["content"], "hash": stub["hash"], "tests": tests, "otras_funciones": otras,
-            "catalogo": catalogo(funciones, excluir=fn["nombre"])}
+            "catalogo": catalogo(funciones, excluir=fn["nombre"]), "especificacion": fn.get("especificacion", "")}
 
 
 def _sin_imports_del_plan(text: str, tree: ast.Module, nombres_plan: set[str]) -> tuple[str, ast.Module]:
@@ -977,6 +1048,11 @@ def _check_function(
     if len(defs) > 1 or otros:
         return f"devuelve solo la función {nombre} (sin otras funciones, clases ni código suelto)", "", []
     node = target[0]
+    cuerpo = node.body[1:] if node.body and isinstance(node.body[0], ast.Expr) and isinstance(getattr(node.body[0], "value", None), ast.Constant) else node.body
+    lineas_codigo = (node.end_lineno or 0) - cuerpo[0].lineno + 1 if cuerpo else 0
+    if lineas_codigo > MAX_LINEAS_FUNCION:  # ADR 0039: funciones pequeñas
+        return (f"la función {nombre} tiene {lineas_codigo} líneas de código (máximo {MAX_LINEAS_FUNCION}): hazla más corta "
+                f"usando las funciones del sistema y quitando lo que la especificación no pide"), "", []
     if arg_names is not None and _arg_names(node) != arg_names:
         return f"la función debe mantener los parámetros {arg_names}; tiene {_arg_names(node)}", "", []
     if any(isinstance(n, ast.Raise) and n.exc is not None and "NotImplementedError" in ast.unparse(n.exc) for n in ast.walk(node)):
@@ -1090,6 +1166,72 @@ def implementar_funcion(
     return res
 
 
+def _pasan(pruebas: dict[str, Any]) -> set[str]:
+    return set(pruebas.get("tests", [])) - {f["test"] for f in pruebas.get("fallos", [])}
+
+
+def implementar_mejor(
+    ctx: ToolContext, archivo: str, funcion: str, candidatos: Any = None, codigo: Any = None,
+    expected_hash: str | None = None, funciones: Any = None,
+) -> dict[str, Any]:
+    """ADR 0038: prueba cada implementación candidata, ejecuta los tests y se queda con la que más tests pasa."""
+    codigos = [c.get("codigo") for c in candidatos if isinstance(c, dict)] if isinstance(candidatos, list) and candidatos else [codigo]
+    previo = ctx.read_text(archivo)
+    mejor: tuple[int, int, str, dict[str, Any]] | None = None
+    primero_fallido: dict[str, Any] | None = None
+    for i, cod in enumerate(codigos):
+        ctx.safe_path(archivo).write_text(previo, encoding="utf-8")
+        res = implementar_funcion(ctx, archivo, funcion, cod, expected_hash=expected_hash, funciones=funciones)
+        if not res.get("ok"):
+            primero_fallido = primero_fallido or res
+            continue
+        pasan = run_tests(ctx)["pasan"] if len(codigos) > 1 else 0
+        if mejor is None or pasan > mejor[0]:
+            mejor = (pasan, i, ctx.read_text(archivo), res)
+    if mejor is None:
+        ctx.safe_path(archivo).write_text(previo, encoding="utf-8")
+        return primero_fallido or {"ok": False, "error": "no hay ninguna implementación candidata"}
+    ctx.safe_path(archivo).write_text(mejor[2], encoding="utf-8")
+    return {**mejor[3], "candidatos": len(codigos), "elegido": mejor[1] + 1, "tests_en_verde": mejor[0]}
+
+
+def aplicar_mejor_correccion(
+    ctx: ToolContext, info: Any, candidatos: Any = None, funciones: Any = None, obligado: Any = None,
+    vuelta: Any = None, antes: Any = None, objetivo: Any = None, etiqueta: Any = None,
+) -> dict[str, Any]:
+    """ADR 0038: aplica cada corrección candidata, ejecuta los tests y se queda con la mejor: sin regresiones, que arregle
+    el test que falla y con más tests en verde. Las demás se deshacen."""
+    opciones = [c for c in candidatos if isinstance(c, dict)] if isinstance(candidatos, list) else []
+    if not opciones or not isinstance(info, dict):
+        return aplicar_correccion(ctx, info, objetivo, None, funciones=funciones, obligado=obligado, etiqueta=etiqueta, vuelta=vuelta)
+    archivos = [a for a in {info.get("impl_archivo"), info.get("test_archivo")} if a and ctx.safe_path(a).is_file()]
+    foto = {a: ctx.read_text(a) for a in archivos}
+    pasaban = _pasan(antes) if isinstance(antes, dict) else set()
+    mejor: tuple[tuple[int, int, int], dict[str, str], dict[str, Any]] | None = None
+    primero_fallido: dict[str, Any] | None = None
+    for c in opciones:
+        for a, texto in foto.items():
+            ctx.safe_path(a).write_text(texto, encoding="utf-8")
+        res = aplicar_correccion(ctx, info, objetivo or c.get("objetivo"), c.get("codigo"), funciones=funciones, obligado=obligado,
+                                 etiqueta=etiqueta, vuelta=vuelta)
+        res["explicacion"] = c.get("explicacion", "")
+        if not res.get("ok"):
+            primero_fallido = primero_fallido or res
+            continue
+        despues = run_tests(ctx)
+        verdes = _pasan(despues)
+        puntos = (0 if pasaban - verdes else 1, 1 if info.get("test") in verdes else 0, len(verdes))
+        if mejor is None or puntos > mejor[0]:
+            mejor = (puntos, {a: ctx.read_text(a) for a in archivos}, res)
+    if mejor is None:
+        for a, texto in foto.items():
+            ctx.safe_path(a).write_text(texto, encoding="utf-8")
+        return primero_fallido or {"ok": False, "error": "no hay ninguna corrección candidata", "test": info.get("test"), "vuelta": vuelta}
+    for a, texto in mejor[1].items():
+        ctx.safe_path(a).write_text(texto, encoding="utf-8")
+    return {**mejor[2], "candidatos": len(opciones)}
+
+
 def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[str, Any]:
     """Bloques implicados en un test que falla: el test y la función que prueba (desde la traza o por nombre)."""
     if not isinstance(fallo, dict):
@@ -1125,6 +1267,11 @@ def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[
             if re.search(rf"\b{re.escape(fn['nombre'])}\s*\(", test_code):
                 impl_archivo, impl_bloque = fn["archivo"], fn["nombre"]
                 break
+    plan = _plan_por_nombre(fns)
+    if impl_bloque and plan.get(str(impl_bloque).split(".")[-1], {}).get("generada"):
+        # ADR 0036: la función generada por el motor (el despachador) no se corrige: el fallo va a la función de su orden
+        m = re.search(r"\[(orden_\w+)\]", info["mensaje"]) or re.search(r"\b(orden_\w+)\b", str(info.get("linea_impl_que_falla") or ""))
+        impl_archivo, impl_bloque = (plan[m.group(1)]["archivo"], m.group(1)) if m and m.group(1) in plan else (None, None)
     if impl_archivo and impl_bloque:
         ib = read_block(ctx, impl_archivo, impl_bloque)
         if ib.get("found") and ib["kind"] not in {"function", "method"}:
@@ -1138,7 +1285,8 @@ def contexto_fallo(ctx: ToolContext, fallo: Any, funciones: Any = None) -> dict[
             info.update(impl_archivo=impl_archivo, impl_bloque=ib["path"], impl_codigo=ib["content"], impl_hash=ib["hash"])
             fn = next((f for f in fns if f["nombre"] == ib["path"].split(".")[-1]), None)
             if fn:
-                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), efecto=fn.get("efecto", ""), formula=fn.get("formula", ""), ejemplos=fn["ejemplos"])
+                info.update(descripcion=fn["descripcion"], devuelve=fn.get("devuelve", ""), efecto=fn.get("efecto", ""), formula=fn.get("formula", ""), ejemplos=fn["ejemplos"],
+                            especificacion=fn.get("especificacion", ""))
     info["catalogo"] = catalogo(fns, excluir=(info.get("impl_bloque") or "").split(".")[-1] or None)
     return info
 
@@ -1157,9 +1305,44 @@ def _funcion_probada(ctx: ToolContext, fallo: dict[str, Any], nombres: list[str]
     return fallo.get("test", "?")
 
 
-def elegir_fallo(ctx: ToolContext, pruebas: Any, historial: Any = None, funciones: Any = None) -> dict[str, Any] | None:
-    """Agrupa los fallos por función probada y elige el grupo menos intentado y más numeroso (ADR 0015)."""
+MAX_LINEAS_FUNCION = 40  # ADR 0039: sin contar el docstring
+PRESUPUESTO_TEST = 5  # ADR 0037: cubre la secuencia impl, impl, reimplementar, test, test (ADR 0027) antes de la cuarentena
+
+
+def _protegido(test: Any) -> bool:
+    return bool(_TEST_DEL_PLAN.search(str(test or "").split(".")[-1]))
+
+
+def registrar_intento(ctx: ToolContext, intentos: Any, cambio: Any) -> dict[str, Any]:
+    """ADR 0037: cuenta los intentos de corrección por test (aplicados o rechazados). Un rechazo con el mismo motivo que
+    el anterior para el mismo test cuenta doble: es un intento sin progreso."""
+    actual = dict(intentos) if isinstance(intentos, dict) else {}
+    if not isinstance(cambio, dict) or not cambio.get("test") or cambio.get("vuelta") in (None, actual.get("__vuelta__")):
+        return actual
+    test = str(cambio["test"])
+    errores = dict(actual.get("__errores__") or {})
+    repetido = not cambio.get("ok") and cambio.get("error") and errores.get(test) == cambio.get("error")
+    actual[test] = int(actual.get(test, 0)) + (2 if repetido else 1)
+    errores[test] = None if cambio.get("ok") else cambio.get("error")
+    actual.update(__vuelta__=cambio.get("vuelta"), __errores__=errores)
+    return actual
+
+
+def tests_en_cuarentena(ctx: ToolContext, pruebas: Any, intentos: Any) -> list[str]:
+    """ADR 0037: tests escritos por el modelo que siguen fallando tras agotar su presupuesto. Los protegidos, nunca."""
+    cuenta = intentos if isinstance(intentos, dict) else {}
     fallos = pruebas.get("fallos", []) if isinstance(pruebas, dict) else []
+    return sorted({f["test"] for f in fallos if not _protegido(f["test"]) and int(cuenta.get(f["test"], 0)) >= PRESUPUESTO_TEST})
+
+
+def elegir_fallo(ctx: ToolContext, pruebas: Any, historial: Any = None, funciones: Any = None, intentos: Any = None) -> dict[str, Any] | None:
+    """Agrupa los fallos por función probada y elige el grupo menos intentado y más numeroso (ADR 0015). ADR 0037: los
+    tests protegidos van primero y los que están en cuarentena salen de la rotación."""
+    fallos = pruebas.get("fallos", []) if isinstance(pruebas, dict) else []
+    cuarentena = set(tests_en_cuarentena(ctx, pruebas, intentos))
+    fallos = [f for f in fallos if f["test"] not in cuarentena]
+    protegidos = [f for f in fallos if _protegido(f["test"])]
+    fallos = protegidos or fallos
     if not fallos:
         return None
     nombres = [f["nombre"] for f in funciones] if isinstance(funciones, list) else []
@@ -1193,7 +1376,7 @@ def objetivo_obligado(ctx: ToolContext, descartados: Any, test: Any) -> str:
     impl, reimpl, tests = fallidas("implementacion"), fallidas("reimplementacion"), fallidas("test")
     if impl >= 2 and reimpl == 0:
         return "reimplementar"
-    if protegido:
+    if protegido:  # ADR 0035: el motor sabe que el test no se puede tocar; desde el primer intento
         return "implementacion"
     if impl >= 2 and tests < 2:
         return "test"
@@ -1208,21 +1391,90 @@ def stub_funcion(ctx: ToolContext, funciones: Any, nombre: Any) -> str | None:
     return _stub(fn) if fn else None
 
 
+_MARCA_BUSCAR = "<<<<<<< BUSCAR"
+_EDICION = re.compile(r"<<<<<<<\s*BUSCAR[^\n]*\n(.*?)\n?=======[^\n]*\n(.*?)\n?>>>>>>>\s*REEMPLAZAR", re.S)
+
+
+def _ambiguo(texto: str, buscar: str) -> str:
+    """Error de BUSCAR ambiguo con cada aparición y la línea que la precede, para que el modelo elija cuál cambiar."""
+    lineas = texto.split("\n")
+    primera = buscar.strip().splitlines()[0].strip()
+    sitios = [i for i, l in enumerate(lineas) if l.strip() == primera]
+    detalle = "; ".join(f"línea {i + 1}, después de `{lineas[i - 1].strip()[:70]}`" for i in sitios[:4] if i > 0)
+    return (f"el texto de BUSCAR ('{primera[:80]}') aparece {len(sitios)} veces ({detalle}): "
+            f"añade a BUSCAR la línea anterior para indicar cuál cambias")
+
+
+def aplicar_ediciones(original: str, ediciones: str) -> tuple[str, str | None]:
+    """ADR 0035: aplica ediciones BUSCAR/REEMPLAZAR sobre un bloque. El texto buscado debe aparecer una sola vez, exacto
+    o con otra sangría (en ese caso el reemplazo se re-sangra igual). Devuelve (texto nuevo, error)."""
+    bloques = _EDICION.findall(ediciones)
+    if not bloques:
+        return original, "no hay ninguna edición completa: usa <<<<<<< BUSCAR, =======, >>>>>>> REEMPLAZAR"
+    texto = original
+    for buscar, reemplazar in bloques:
+        if not buscar.strip():
+            return original, "una edición tiene BUSCAR vacío: copia las líneas exactas que hay que cambiar"
+        if texto.count(buscar) == 1:
+            texto = texto.replace(buscar, reemplazar, 1)
+            continue
+        if texto.count(buscar) > 1:
+            return original, _ambiguo(texto, buscar)
+        lineas = texto.split("\n")
+        objetivo = [l.strip() for l in buscar.strip("\n").split("\n")]
+        n = len(objetivo)
+        sitios = [i for i in range(len(lineas) - n + 1) if [l.strip() for l in lineas[i:i + n]] == objetivo]
+        if len(sitios) != 1:
+            primera = buscar.strip().splitlines()[0][:80]
+            return original, (f"el texto de BUSCAR no aparece en el bloque ('{primera}'): cópialo exactamente del código actual"
+                              if not sitios else _ambiguo(texto, buscar))
+        i = sitios[0]
+        sangria_real = lineas[i][: len(lineas[i]) - len(lineas[i].lstrip())]
+        nuevas = textwrap.dedent(reemplazar.strip("\n")).split("\n") if reemplazar.strip() else []
+        lineas[i:i + n] = [(sangria_real + l) if l.strip() else "" for l in nuevas]
+        texto = "\n".join(lineas)
+    return texto, None
+
+
 def aplicar_correccion(
+    ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None, funciones: Any = None, obligado: Any = None,
+    etiqueta: Any = None, vuelta: Any = None,
+) -> dict[str, Any]:
+    """Aplica la corrección propuesta al bloque de implementación o al de test, con hash esperado. El resultado lleva la
+    vuelta y el test, para contar los intentos (ADR 0037)."""
+    res = _aplicar_correccion(ctx, info, objetivo, codigo, imports, funciones, obligado, etiqueta)
+    res.setdefault("test", info.get("test") if isinstance(info, dict) else None)
+    res["vuelta"] = vuelta
+    return res
+
+
+def _aplicar_correccion(
     ctx: ToolContext, info: Any, objetivo: Any, codigo: Any, imports: Any = None, funciones: Any = None, obligado: Any = None,
     etiqueta: Any = None,
 ) -> dict[str, Any]:
-    """Aplica la corrección propuesta al bloque de implementación o al de test, con hash esperado."""
     if not isinstance(info, dict) or not info.get("ok"):
         return {"ok": False, "error": "no hay contexto del fallo"}
-    if obligado in ("implementacion", "test") and objetivo != obligado:
-        otro = "la implementación" if obligado == "test" else "el test"
-        return {"ok": False, "error": f"ya se intentó corregir {otro} al menos 2 veces sin efecto para este test: ahora el objetivo debe ser '{obligado}'",
-                "objetivo": objetivo, "test": info.get("test")}
     normalizaciones: list[str] = []
+    if obligado in ("implementacion", "test") and objetivo != obligado:
+        if not (isinstance(codigo, str) and _MARCA_BUSCAR in codigo):  # un bloque completo escrito para el otro objetivo
+            otro = "la implementación" if obligado == "test" else "el test"
+            return {"ok": False, "error": f"el objetivo lo fija el motor: ahora debe ser '{obligado}' (no {otro}); devuelve una edición BUSCAR/REEMPLAZAR de ese bloque",
+                    "objetivo": objetivo, "test": info.get("test")}
+        normalizaciones.append(f"objetivo '{objetivo}' → '{obligado}' (fijado por el motor)")  # ADR 0035: las ediciones van al objetivo fijado
+        objetivo = obligado
+    if isinstance(codigo, str) and _MARCA_BUSCAR in codigo:  # ADR 0035: la corrección es una edición del bloque actual
+        base = info.get("impl_codigo") if objetivo == "implementacion" else info.get("test_codigo")
+        if not base:
+            return {"ok": False, "error": f"no se localizó el bloque de {'la implementación' if objetivo == 'implementacion' else 'el test'} sobre el que aplicar la edición"}
+        codigo, err = aplicar_ediciones(base, strip_code_fences(codigo))
+        if err:
+            return {"ok": False, "error": err, "objetivo": objetivo, "test": info.get("test")}
+        normalizaciones.append("edición BUSCAR/REEMPLAZAR aplicada")
     if objetivo == "implementacion":
         if not info.get("impl_bloque"):
             return {"ok": False, "error": "no se localizó la implementación; corrige el test"}
+        if _plan_por_nombre(funciones).get(info["impl_bloque"].split(".")[-1], {}).get("generada"):
+            return {"ok": False, "error": f"{info['impl_bloque']} la genera el motor y no se modifica: corrige la función de la orden"}
         nombre = info["impl_bloque"].split(".")[-1]
         current = ast.parse(textwrap.dedent(info["impl_codigo"])).body[0]
         if not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1417,6 +1669,9 @@ def generar_tests_escenarios(ctx: ToolContext, escenarios: Any, funciones: Any) 
         lineas += ["", f"    def test_escenario_{i}(self):", f"        {esc['nombre']!r}"]
         for j, paso in enumerate(esc["pasos"], start=1):
             destino = paso.get("como") or f"_r{j}"
+            argv = ast.literal_eval(paso["llamada"][len("main("):-1]) if paso["llamada"].startswith("main(") else []
+            funcion_orden = f"orden_{normalize_ident(argv[0])}" if argv and f"orden_{normalize_ident(argv[0])}" in plan else None
+            etiqueta = f"[{funcion_orden}] " if funcion_orden else ""  # ADR 0036: la corrección va a la función de la orden
             lineas.append(f"        # paso {j}")
             lineas.append("        salida = io.StringIO()")
             if "excepcion" in paso:
@@ -1431,9 +1686,9 @@ def generar_tests_escenarios(ctx: ToolContext, escenarios: Any, funciones: Any) 
             if "salida" in paso:
                 orden = paso.get("orden") or paso["llamada"]
                 lineas.append(f"        self.assertIn({paso['salida']!r}, salida.getvalue(), "
-                              f"_diferencia({orden!r}, {paso['salida']!r}, salida.getvalue()))")
+                              f"{etiqueta!r} + _diferencia({orden!r}, {paso['salida']!r}, salida.getvalue()))")
             if "resultado" in paso and "excepcion" not in paso:
-                mensaje = f"{paso.get('orden') or paso['llamada']}: el escenario dice que devuelve {paso['resultado']!r} y devolvió "
+                mensaje = f"{etiqueta}{paso.get('orden') or paso['llamada']}: el escenario dice que devuelve {paso['resultado']!r} y devolvió "
                 lineas.append(f"        self.assertTrue(_casi_igual({destino}, {paso['resultado']!r}), "
                               f"{mensaje!r} + repr({destino}) + '; escribió: ' + repr(salida.getvalue()))")
     lineas += ["", "", 'if __name__ == "__main__":', "    unittest.main()", ""]
@@ -1600,6 +1855,11 @@ def register(registry: ToolRegistry) -> None:
     registry.register("crear_estructura", crear_estructura, effect="write")
     registry.register("insertar_test", insertar_test, effect="write")
     registry.register("validar_escenarios", validar_escenarios)
+    registry.register("implementar_mejor", implementar_mejor, effect="write")
+    registry.register("aplicar_mejor_correccion", aplicar_mejor_correccion, effect="write")
+    registry.register("registrar_intento", registrar_intento)
+    registry.register("tests_en_cuarentena", tests_en_cuarentena)
+    registry.register("secciones_contexto", secciones_contexto)
     registry.register("generar_tests_escenarios", generar_tests_escenarios, effect="write")
     registry.register("tests_desde_ejemplos", tests_desde_ejemplos, effect="write")
     registry.register("validar_ejemplos", validar_ejemplos)

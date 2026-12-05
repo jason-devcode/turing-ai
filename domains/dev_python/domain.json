@@ -11,6 +11,10 @@
   "max_tokens": {
     "codigo": 1024
   },
+  "contexto": {
+    "lenguaje": 8192,
+    "codigo": 32768
+  },
   "permissions": {
     "write": true,
     "exec": true
