@@ -10,3 +10,4 @@ Mediciones del sistema guardadas con su fecha, su método y sus datos, para pode
 
 Los resultados de la escalera de peldaños están en [H021](../historias/H021-empezar-por-una-funcion.md), [H024](../historias/H024-modelos-de-4b.md) y [H025](../historias/H025-peldanos-de-aplicacion.md).
 | 2026-12-04 | [Peldaño 8 con órdenes decididas por el motor y ADR 0041](2026-12-04-peldano-8-arquitectura.md) | 100 %, 93,8 % y 100 %; escenario cumplido en 2 de 3; 2 repeticiones sin necesitar corrección. |
+| 2026-12-04 | [Peldaño 8: 100 % en las 3 repeticiones](2026-12-04-peldano-8-final.md) | 100 %, 100 % y 100 %; escenario cumplido en 3 de 3. |
