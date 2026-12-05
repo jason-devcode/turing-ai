@@ -9,7 +9,8 @@
     "codigo": "qwen2.5-coder:3b"
   },
   "max_tokens": {
-    "codigo": 1024
+    "codigo": 1024,
+    "lenguaje": 4096
   },
   "contexto": {
     "lenguaje": 8192,
